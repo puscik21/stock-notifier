@@ -9,5 +9,4 @@ public class StockNotifierApplication {
     public static void main(String[] args) {
         SpringApplication.run(StockNotifierApplication.class, args);
     }
-
 }
