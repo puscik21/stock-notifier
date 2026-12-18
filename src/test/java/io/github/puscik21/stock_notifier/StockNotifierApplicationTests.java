@@ -24,6 +24,7 @@ class StockNotifierApplicationTests {
 
     @Test
     void createsNotificationSchema() {
+        // when & then
         assertThat(jdbcClient.sql("SELECT current_database()").query(String.class).single())
                 .isEqualTo(postgres.getDatabaseName());
 
