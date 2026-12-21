@@ -1,0 +1,45 @@
+package io.github.puscik21.stock_notifier.notification.api;
+
+import io.github.puscik21.stock_notifier.notification.application.CreateNewsEventCommand;
+import io.github.puscik21.stock_notifier.notification.application.NotificationService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.net.URI;
+import java.util.UUID;
+
+@Slf4j
+@RestController
+@RequestMapping("/api/v1")
+@RequiredArgsConstructor
+public class NotificationController {
+
+    private final NotificationService service;
+
+    @PostMapping("/notifications")
+    public ResponseEntity<Void> postNotification(@RequestBody @Valid CreateNotificationRequest request) {
+        log.info("Received: " + request);
+        CreateNewsEventCommand createNewsEventCommand = toCommand(request);
+        UUID eventId = service.acceptNotification(createNewsEventCommand);
+        return ResponseEntity
+                .accepted()
+                .location(URI.create("/api/v1/notifications/" + eventId))
+                .build();
+    }
+
+    private CreateNewsEventCommand toCommand(CreateNotificationRequest request) {
+        return new CreateNewsEventCommand(
+                request.idempotencyKey(),
+                request.ticker(),
+                request.title(),
+                request.sourceUrl(),
+                request.discoveredAt()
+        );
+    }
+}
