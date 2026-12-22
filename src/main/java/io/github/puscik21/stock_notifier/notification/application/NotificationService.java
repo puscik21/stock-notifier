@@ -4,7 +4,9 @@ import io.github.puscik21.stock_notifier.notification.domain.NewsEvent;
 import io.github.puscik21.stock_notifier.notification.domain.delivery.Delivery;
 import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliveryChannel;
 import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliveryStatus;
+import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliverySummary;
 import io.github.puscik21.stock_notifier.notification.domain.exception.InconsistentNotificationStateException;
+import io.github.puscik21.stock_notifier.notification.domain.exception.NotificationNotFoundException;
 import io.github.puscik21.stock_notifier.notification.persistence.DeliveryRepository;
 import io.github.puscik21.stock_notifier.notification.persistence.NewsEventRepository;
 import lombok.RequiredArgsConstructor;
@@ -44,10 +46,19 @@ public class NotificationService {
             createDeliveries(newsEvent);
             return insertedEventId.get();
         }
+        log.info("Received notification with the same idempotency key, returning existing one");
         return newsEventRepository
                 .findIdByIdempotencyKey(newsEvent.idempotencyKey())
                 .orElseThrow(() -> new InconsistentNotificationStateException(
                         "Could not find event by the Idempotency Key: " + newsEvent.idempotencyKey()));
+    }
+
+    public NotificationState getNotificationState(UUID id) {
+        NewsEvent newsEvent = newsEventRepository
+                .findById(id)
+                .orElseThrow(() -> new NotificationNotFoundException(id));
+        DeliverySummary deliveriesStatus = deliveryRepository.summarizeByNewsEventId(id);
+        return new NotificationState(newsEvent, deliveriesStatus);
     }
 
     private void createDeliveries(NewsEvent newsEvent) {

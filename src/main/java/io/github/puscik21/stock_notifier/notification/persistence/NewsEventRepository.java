@@ -15,6 +15,30 @@ public class NewsEventRepository {
 
     private final JdbcClient jdbcClient;
 
+    public Optional<NewsEvent> findById(UUID id) {
+        return jdbcClient
+                .sql("""
+                        SELECT *
+                        FROM news_event
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .query(NewsEvent.class)
+                .optional();
+    }
+
+    public Optional<UUID> findIdByIdempotencyKey(UUID idempotencyKey) {
+        return jdbcClient
+                .sql("""
+                        SELECT id
+                        FROM news_event
+                        WHERE idempotency_key = :idempotencyKey
+                        """)
+                .param("idempotencyKey", idempotencyKey)
+                .query(UUID.class)
+                .optional();
+    }
+
     public Optional<UUID> insertIfAbsent(NewsEvent event) {
         return jdbcClient
                 .sql("""
@@ -30,18 +54,6 @@ public class NewsEventRepository {
                 .param("sourceUrl", event.sourceUrl())
                 .param("discoveredAt", event.discoveredAt().atOffset(ZoneOffset.UTC))
                 .param("receivedAt", event.receivedAt().atOffset(ZoneOffset.UTC))
-                .query(UUID.class)
-                .optional();
-    }
-
-    public Optional<UUID> findIdByIdempotencyKey(UUID idempotencyKey) {
-        return jdbcClient
-                .sql("""
-                        SELECT id
-                        FROM news_event
-                        WHERE idempotency_key = :idempotencyKey
-                        """)
-                .param("idempotencyKey", idempotencyKey)
                 .query(UUID.class)
                 .optional();
     }

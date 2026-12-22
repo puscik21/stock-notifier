@@ -28,7 +28,10 @@ import static io.github.puscik21.stock_notifier.notification.api.NotificationReq
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers
 @SpringBootTest
@@ -171,6 +174,49 @@ class NotificationIngestionIntegrationTests {
         assertThat(response.getStatus()).isEqualTo(500);
         assertThat(countDeliveries(eventId)).isEqualTo(0);
         checkNoNewsEventForIdempotencyKey(idempotencyKey);
+    }
+
+    @Test
+    void returnsDeliveryCountsForExistingNotification() throws Exception {
+        // given
+        UUID idempotencyKey = UUID.randomUUID();
+        MockHttpServletResponse accepted = postNotification(aNotificationRequest(idempotencyKey, "Quarterly results"));
+        UUID eventId = findEventId(idempotencyKey);
+        jdbcClient
+                .sql("UPDATE delivery SET status = 'SENT' WHERE news_event_id = :id AND recipient = :recipient")
+                .param("id", eventId)
+                .param("recipient", "alice@example.test")
+                .update();
+
+        // when
+        var result = mockMvc.perform(get(accepted.getHeader(HttpHeaders.LOCATION)));
+
+        // then
+        result
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.event.id").value(eventId.toString()))
+                .andExpect(jsonPath("$.event.title").value("Quarterly results"))
+                .andExpect(jsonPath("$.deliveriesStatus.pending").value(1))
+                .andExpect(jsonPath("$.deliveriesStatus.sending").value(0))
+                .andExpect(jsonPath("$.deliveriesStatus.sent").value(1))
+                .andExpect(jsonPath("$.deliveriesStatus.failed").value(0))
+                .andExpect(jsonPath("$.deliveriesStatus.expired").value(0))
+                .andExpect(jsonPath("$.deliveriesStatus.total").value(2));
+    }
+
+    @Test
+    void returnsNotFoundForUnknownNotification() throws Exception {
+        // given
+        UUID unknownId = UUID.randomUUID();
+
+        // when
+        var result = mockMvc.perform(get("/api/v1/notifications/{id}", unknownId));
+
+        // then
+        result
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.detail").value("Notification not found: " + unknownId));
     }
 
     private MockHttpServletResponse postNotification(String request) throws Exception {
