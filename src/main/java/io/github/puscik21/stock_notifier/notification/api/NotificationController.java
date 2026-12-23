@@ -35,7 +35,8 @@ public class NotificationController {
     public ResponseEntity<NotificationStateResponse> getNotification(@PathVariable UUID id) {
         log.info("Received GET for notification with id: {}", id);
         NotificationState state = service.getNotificationState(id);
-        return ResponseEntity.ok(new NotificationStateResponse(state.event(), state.deliveriesStatus()));
+        return ResponseEntity.ok(
+                new NotificationStateResponse(state.event(), state.deliveriesStatus(), state.status().name()));
     }
 
     private CreateNewsEventCommand toCommand(CreateNotificationRequest request) {

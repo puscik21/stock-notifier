@@ -58,7 +58,8 @@ public class NotificationService {
                 .findById(id)
                 .orElseThrow(() -> new NotificationNotFoundException(id));
         DeliverySummary deliveriesStatus = deliveryRepository.summarizeByNewsEventId(id);
-        return new NotificationState(newsEvent, deliveriesStatus);
+        NotificationStatus notificationStatus = NotificationStatus.fromDeliverySummary(deliveriesStatus);
+        return new NotificationState(newsEvent, deliveriesStatus, notificationStatus);
     }
 
     private void createDeliveries(NewsEvent newsEvent) {

@@ -5,6 +5,7 @@ import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliverySu
 
 public record NotificationState(
         NewsEvent event,
-        DeliverySummary deliveriesStatus
+        DeliverySummary deliveriesStatus,
+        NotificationStatus status
 ) {
 }
