@@ -201,7 +201,8 @@ class NotificationIngestionIntegrationTests {
                 .andExpect(jsonPath("$.deliveriesStatus.sent").value(1))
                 .andExpect(jsonPath("$.deliveriesStatus.failed").value(0))
                 .andExpect(jsonPath("$.deliveriesStatus.expired").value(0))
-                .andExpect(jsonPath("$.deliveriesStatus.total").value(2));
+                .andExpect(jsonPath("$.deliveriesStatus.total").value(2))
+                .andExpect(jsonPath("$.notificationStatus").value("IN_PROGRESS"));
     }
 
     @Test

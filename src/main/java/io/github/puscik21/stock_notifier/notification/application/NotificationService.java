@@ -1,6 +1,7 @@
 package io.github.puscik21.stock_notifier.notification.application;
 
 import io.github.puscik21.stock_notifier.notification.domain.NewsEvent;
+import io.github.puscik21.stock_notifier.notification.domain.NotificationStatus;
 import io.github.puscik21.stock_notifier.notification.domain.delivery.Delivery;
 import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliveryChannel;
 import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliveryStatus;
