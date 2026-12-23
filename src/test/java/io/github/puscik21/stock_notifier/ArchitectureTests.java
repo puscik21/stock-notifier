@@ -19,11 +19,17 @@ class ArchitectureTests {
 
     @ArchTest
     static final ArchRule domainShouldNotDependOnSpring = ArchRuleDefinition.noClasses()
-            .that().resideInAPackage("..domain..")
-            .should().dependOnClassesThat().resideInAPackage("org.springframework..");
+            .that()
+            .resideInAPackage("..domain..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("org.springframework..");
 
     @ArchTest
     static final ArchRule apiShouldNotDependOnPersistence = ArchRuleDefinition.noClasses()
-            .that().resideInAPackage("..api..")
-            .should().dependOnClassesThat().resideInAPackage("..persistence..");
+            .that()
+            .resideInAPackage("..api..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("..persistence..");
 }
