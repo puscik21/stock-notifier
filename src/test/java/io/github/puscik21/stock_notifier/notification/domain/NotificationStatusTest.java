@@ -11,8 +11,7 @@ class NotificationStatusTest {
     @Test
     void shouldReturnInProgressForPending() {
         // given
-        DeliverySummary deliverySummary = DeliverySummaryFixtures
-                .aDeliverySummary()
+        DeliverySummary deliverySummary = DeliverySummaryFixtures.aDeliverySummary()
                 .pending(1L)
                 .sent(1L)
                 .failed(1L)
@@ -29,8 +28,7 @@ class NotificationStatusTest {
     @Test
     void shouldReturnInProgressForSending() {
         // given
-        DeliverySummary deliverySummary = DeliverySummaryFixtures
-                .aDeliverySummary()
+        DeliverySummary deliverySummary = DeliverySummaryFixtures.aDeliverySummary()
                 .sending(1L)
                 .sent(1L)
                 .failed(1L)
@@ -47,8 +45,7 @@ class NotificationStatusTest {
     @Test
     void shouldReturnFailedForNoSentWhenNotInProgressAndNoneWereSent() {
         // given
-        DeliverySummary deliverySummary = DeliverySummaryFixtures
-                .aDeliverySummary()
+        DeliverySummary deliverySummary = DeliverySummaryFixtures.aDeliverySummary()
                 .failed(1L)
                 .expired(1L)
                 .build();
@@ -63,8 +60,7 @@ class NotificationStatusTest {
     @Test
     void shouldReturnCompletedForSentEqualTotal() {
         // given
-        DeliverySummary deliverySummary = DeliverySummaryFixtures
-                .aDeliverySummary()
+        DeliverySummary deliverySummary = DeliverySummaryFixtures.aDeliverySummary()
                 .sent(1L)
                 .build();
 
@@ -78,8 +74,7 @@ class NotificationStatusTest {
     @Test
     void shouldReturnPartiallyCompletedForFailedOrExpiredLeft() {
         // given
-        DeliverySummary deliverySummary = DeliverySummaryFixtures
-                .aDeliverySummary()
+        DeliverySummary deliverySummary = DeliverySummaryFixtures.aDeliverySummary()
                 .sent(1L)
                 .failed(1L)
                 .expired(1L)
