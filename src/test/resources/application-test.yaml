@@ -1,0 +1,4 @@
+notification:
+  recipients:
+    - alice@example.test
+    - bob@example.test

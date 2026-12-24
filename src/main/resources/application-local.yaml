@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/stock_notifier_db
+    username: puscik
+    password: local_dev_password
+
+management:
+  endpoint:
+    health:
+      show-components: always
+
+notification:
+  recipients:
+    - alice@example.test
+    - bob@example.test

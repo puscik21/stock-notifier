@@ -1,0 +1,16 @@
+info:
+  name: Get notification status
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: http://localhost:8080/api/v1/notifications/a33d9099-0b8d-490a-ba1c-62b80c5e7a9b
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
