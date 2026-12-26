@@ -5,7 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -15,7 +15,7 @@ public class DeliveryClaimService {
     private final DeliveryRepository deliveryRepository;
 
     @Transactional
-    public Optional<UUID> claimNext() {
+    public List<UUID> claimNext() {
         return deliveryRepository.lockForWorker();
     }
 }

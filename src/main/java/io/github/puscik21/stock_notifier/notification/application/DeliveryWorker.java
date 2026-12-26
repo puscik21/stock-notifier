@@ -5,7 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 // TODO: prepare many workers
@@ -17,12 +17,13 @@ public class DeliveryWorker {
     private final DeliveryClaimService claimService;
 
     @Scheduled(fixedDelayString = "5s")
-    public void deliver () {
-        Optional<UUID> deliveryId = claimService.claimNext();
-        if (deliveryId.isEmpty()) {
+    public void deliver() {
+        List<UUID> deliveryIds = claimService.claimNext();
+        if (deliveryIds.isEmpty()) {
             log.info("No deliveries to be sent"); // TODO: remove after tests
             return;
         }
-        deliveryId.get();
+        log.info("Taken for delivery:" + deliveryIds); // TODO: remove after tests
+        // TODO: send message to Provider
     }
 }

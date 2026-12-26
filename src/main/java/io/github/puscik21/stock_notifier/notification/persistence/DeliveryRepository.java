@@ -11,7 +11,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.Optional;
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Repository
@@ -54,10 +55,11 @@ public class DeliveryRepository {
                 .update();
     }
 
-    public Optional<UUID> lockForWorker() {
+    public List<UUID> lockForWorker() {
+        int batchSize = 1; // TODO: take from config
         OffsetDateTime now = Instant.now(clock).atOffset(ZoneOffset.UTC);
         OffsetDateTime lockFree = now.minusMinutes(5);
-        Optional<UUID> lockedId = jdbcClient
+        List<UUID> lockedIds = jdbcClient
                 .sql("""
                         SELECT id
                         FROM delivery
@@ -65,33 +67,43 @@ public class DeliveryRepository {
                           AND next_attempt_at <= :now
                         OR locked_until <= :lockFree
                         ORDER BY next_attempt_at, id
-                        LIMIT 1
-                        FOR UPDATE SKIP LOCKED
+                        LIMIT :batchSize
+                        FOR UPDATE SKIP LOCKED;
                         """)
                 .param("status", DeliveryStatus.PENDING.name())
                 .param("now", now)
                 .param("lockFree", lockFree)
+                .param("batchSize", batchSize)
                 .query(UUID.class)
-                .optional();
-
-        return lockedId.flatMap(uuid -> updateLockedDelivery(now, uuid));
-
+                .list()
+                .stream()
+                .filter(Objects::nonNull) // TODO: rething if needed
+                .toList();
+        return updateLockedDelivery(now, lockedIds);
     }
 
-    private Optional<UUID> updateLockedDelivery(OffsetDateTime now, UUID lockedId) {
+    private List<UUID> updateLockedDelivery(OffsetDateTime now, List<UUID> lockedIds) {
+        if (lockedIds.isEmpty()) {
+            return List.of();
+        }
+
         String lockedBy = "test"; // TODO: sent Provider Id
         var lockedUntil = now.plusMinutes(5);
-        return jdbcClient
+        int numberOfUpdates = jdbcClient
                 .sql("""
                         UPDATE delivery
-                        SET status = :status, locked_by = "lockedBy, locked_until = :lockedUntil,
-                        WHERE lockedId = :lockedId;
+                        SET status = :status, locked_by = :lockedBy, locked_until = :lockedUntil
+                        WHERE id IN (:lockedIds);
                         """)
-                .param("lockedId", lockedId)
+                .param("lockedIds", lockedIds)
                 .param("status", DeliveryStatus.SENDING.name())
                 .param("lockedBy", lockedBy)
                 .param("lockedUntil", lockedUntil)
-                .query(UUID.class)
-                .optional();
+                .update();
+
+        if (numberOfUpdates != lockedIds.size()) {
+            throw new IllegalStateException("Could not update the whole batch of deliveries: " + lockedIds);
+        }
+        return lockedIds;
     }
 }
