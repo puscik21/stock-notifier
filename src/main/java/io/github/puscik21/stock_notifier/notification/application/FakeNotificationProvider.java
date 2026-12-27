@@ -10,8 +10,8 @@ import org.springframework.stereotype.Component;
 public class FakeNotificationProvider implements NotificationProvider {
 
     @Override
-    public ProvisionResult provide(String someFakeMessage) {
-        log.info("Received message: " + someFakeMessage);
+    public ProvisionResult provide(NotificationMessage message) {
+        log.info("Received message: {}", message);
         return ProvisionResult.SUCCESS;
     }
 }

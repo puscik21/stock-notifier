@@ -55,7 +55,7 @@ public class DeliveryRepository {
                 .update();
     }
 
-    public List<UUID> lockForWorker() {
+    public List<ClaimedDelivery> lockForWorker() {
         int batchSize = 1; // TODO: take from config
         OffsetDateTime now = Instant.now(clock).atOffset(ZoneOffset.UTC);
         OffsetDateTime lockFree = now.minusMinutes(5);
@@ -77,16 +77,37 @@ public class DeliveryRepository {
                 .query(UUID.class)
                 .list()
                 .stream()
-                .filter(Objects::nonNull) // TODO: rething if needed
+                .filter(Objects::nonNull) // TODO: rethink if needed
                 .toList();
-        return updateLockedDelivery(now, lockedIds);
-    }
 
-    private List<UUID> updateLockedDelivery(OffsetDateTime now, List<UUID> lockedIds) {
         if (lockedIds.isEmpty()) {
             return List.of();
         }
+        updateLockedDelivery(now, lockedIds);
+        List<ClaimedDelivery> deliveries = jdbcClient
+                .sql("""
+                        SELECT
+                            d.id AS delivery_id,
+                            d.recipient,
+                            e.ticker,
+                            e.title,
+                            e.source_url,
+                            e.discovered_at
+                        FROM delivery d
+                        JOIN news_event e ON e.id = d.news_event_id
+                        WHERE d.id IN (:lockedIds)
+                        """)
+                .param("lockedIds", lockedIds)
+                .query(ClaimedDelivery.class)
+                .list()
+                .stream()
+                .filter(Objects::nonNull) // TODO: rethink if needed
+                .toList();
 
+        return deliveries;
+    }
+
+    private void updateLockedDelivery(OffsetDateTime now, List<UUID> lockedIds) {
         String lockedBy = "test"; // TODO: sent Provider Id
         var lockedUntil = now.plusMinutes(5);
         int numberOfUpdates = jdbcClient
@@ -104,6 +125,5 @@ public class DeliveryRepository {
         if (numberOfUpdates != lockedIds.size()) {
             throw new IllegalStateException("Could not update the whole batch of deliveries: " + lockedIds);
         }
-        return lockedIds;
     }
 }

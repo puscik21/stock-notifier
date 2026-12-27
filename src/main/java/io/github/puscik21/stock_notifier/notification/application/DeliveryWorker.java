@@ -1,14 +1,15 @@
 package io.github.puscik21.stock_notifier.notification.application;
 
+import io.github.puscik21.stock_notifier.notification.domain.NotificationProvider;
+import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
+import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.UUID;
 
-// TODO: prepare many workers
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -16,14 +17,28 @@ public class DeliveryWorker {
 
     private final DeliveryClaimService claimService;
 
+    private final NotificationProvider notificationProvider;
+
     @Scheduled(fixedDelayString = "5s")
     public void deliver() {
-        List<UUID> deliveryIds = claimService.claimNext();
-        if (deliveryIds.isEmpty()) {
-            log.info("No deliveries to be sent"); // TODO: remove after tests
+        List<ClaimedDelivery> deliveries = claimService.claimNext();
+        if (deliveries.isEmpty()) {
             return;
         }
-        log.info("Taken for delivery:" + deliveryIds); // TODO: remove after tests
-        // TODO: send message to Provider
+        for (ClaimedDelivery delivery : deliveries) {
+            log.info("Sending delivery of id: {} to recipient: {}", delivery.deliveryId(), delivery.recipient());
+            NotificationMessage message = NotificationMessage.builder()
+                    .deliveryId(delivery.deliveryId())
+                    .ticker(delivery.ticker())
+                    .title(delivery.title())
+                    .sourceUrl(delivery.sourceUrl())
+                    .recipient(delivery.recipient())
+                    .build();
+            ProvisionResult provisionResult = notificationProvider.provide(message);
+            switch (provisionResult) {
+                case SUCCESS -> log.info("SUCCESS"); // TODO: save SENT
+                case FAILED -> log.info("FAILED"); // TODO: save delivery statistic
+            }
+        }
     }
 }
