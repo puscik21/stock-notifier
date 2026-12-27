@@ -4,25 +4,29 @@ import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.List;
 import java.util.UUID;
-
-// FakeNotificationProvider (app) -> domain -> app
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 @Slf4j
 @Component
 public class FakeNotificationProvider implements NotificationProvider {
-    Set<UUID> processedMessages = new HashSet<>();
+    private final ConcurrentMap<UUID, NotificationMessage> sentMessages = new ConcurrentHashMap<>();
 
     @Override
     public ProvisionResult provide(NotificationMessage message) {
-        log.info("Received message: {}", message);
-        processedMessages.add(message.deliveryId());
+        if (sentMessages.putIfAbsent(message.deliveryId(), message) == null) {
+            log.info("Fake provider accepted delivery {}", message.deliveryId());
+        }
         return new ProvisionResult.Success();
     }
 
     public boolean hasProcessedForDeliveryId(UUID deliveryId) {
-        return processedMessages.contains(deliveryId);
+        return sentMessages.containsKey(deliveryId);
+    }
+
+    public List<NotificationMessage> sentMessages() {
+        return List.copyOf(sentMessages.values());
     }
 }

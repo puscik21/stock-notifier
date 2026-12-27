@@ -34,16 +34,16 @@ public class DeliveryService {
     @Transactional
     public void saveSuccessfulDelivery(ClaimedDelivery delivery, Instant startedAt) {
         UUID deliveryId = delivery.deliveryId();
-        log.info("SUCCESS for: {}", deliveryId); // TODO: remove after tests or improve
+        Instant finishedAt = Instant.now(clock);
         int attemptNumber = delivery.attemptCount() + 1;
         DeliveryAttempt deliverySuccess = DeliveryAttempt.builder()
                 .deliveryId(deliveryId)
                 .attemptNumber(attemptNumber)
                 .startedAt(startedAt)
-                .finishedAt(Instant.now(clock))
+                .finishedAt(finishedAt)
                 .outcome(DeliveryOutcome.SUCCESS)
                 .build();
-        deliveryRepository.markDeliveryAsSent(deliveryId, attemptNumber, delivery.lockedBy());
+        deliveryRepository.markDeliveryAsSent(deliveryId, attemptNumber, delivery.lockedBy(), finishedAt);
         deliveryAttemptRepository.addNewAttempt(deliverySuccess);
     }
 

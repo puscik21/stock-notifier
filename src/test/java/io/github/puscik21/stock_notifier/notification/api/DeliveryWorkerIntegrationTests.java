@@ -2,6 +2,9 @@ package io.github.puscik21.stock_notifier.notification.api;
 
 import io.github.puscik21.stock_notifier.notification.application.DeliveryService;
 import io.github.puscik21.stock_notifier.notification.application.DeliveryWorker;
+import io.github.puscik21.stock_notifier.notification.application.FakeNotificationProvider;
+import io.github.puscik21.stock_notifier.notification.application.NotificationMessage;
+import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +28,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -32,6 +36,7 @@ import java.util.concurrent.*;
 
 import static io.github.puscik21.stock_notifier.notification.api.NotificationRequestFixtures.aNotificationRequest;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -61,6 +66,9 @@ class DeliveryWorkerIntegrationTests {
     private DeliveryWorker deliveryWorker;
 
     @Autowired
+    private FakeNotificationProvider provider;
+
+    @Autowired
     private DeliveryService deliveryService;
 
     @Autowired
@@ -80,15 +88,17 @@ class DeliveryWorkerIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.notificationStatus").value("COMPLETED"))
                 .andExpect(jsonPath("$.deliveriesStatus.sent").value(1));
+        assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
         assertThat(jdbcClient
                 .sql("""
-                        SELECT attempt_number, outcome
-                        FROM delivery_attempt
-                        WHERE delivery_id = :deliveryId
+                        SELECT sent_at
+                        FROM delivery
+                        WHERE id = :deliveryId AND locked_by IS NULL AND locked_until IS NULL
                         """)
                 .param("deliveryId", deliveryId)
-                .query(RecordedAttempt.class)
-                .list()).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+                .query(OffsetDateTime.class)
+                .single()
+                .toInstant()).isEqualTo(NOW);
     }
 
     @Test
@@ -122,6 +132,93 @@ class DeliveryWorkerIntegrationTests {
             List<ClaimedDelivery> firstDeliveries = firstTask.get(5, TimeUnit.SECONDS);
             assertThat(firstDeliveries).hasSize(1);
         }
+    }
+
+    @Test
+    void skipsDeliveryWithAnActiveLease() throws Exception {
+        // given
+        String location = createNotification();
+        UUID deliveryId = findDeliveryId(location);
+        assertThat(deliveryService.claimNext()).extracting(ClaimedDelivery::deliveryId).containsExactly(deliveryId);
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        mockMvc.perform(get(location))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deliveriesStatus.sending").value(1));
+        assertThat(provider.hasProcessedForDeliveryId(deliveryId)).isFalse();
+        assertThat(findAttempts(deliveryId)).isEmpty();
+    }
+
+    @Test
+    void completesExpiredDeliveryAfterProviderAlreadyAcceptedIt() throws Exception {
+        // given
+        String location = createNotification();
+        UUID deliveryId = findDeliveryId(location);
+        ClaimedDelivery originalClaim = deliveryService.claimNext().getFirst();
+        NotificationMessage message = new NotificationMessage(
+                deliveryId,
+                originalClaim.ticker(),
+                originalClaim.title(),
+                originalClaim.sourceUrl(),
+                originalClaim.recipient()
+        );
+        assertThat(provider.provide(message)).isEqualTo(new ProvisionResult.Success());
+        expireLease(deliveryId);
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        mockMvc.perform(get(location))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notificationStatus").value("COMPLETED"));
+        assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+        assertThat(provider.sentMessages())
+                .filteredOn(sent -> sent.deliveryId().equals(deliveryId))
+                .containsExactly(message);
+    }
+
+    @Test
+    void rejectsCompletionFromPreviousClaimAfterDeliveryIsReclaimed() throws Exception {
+        // given
+        UUID deliveryId = findDeliveryId(createNotification());
+        ClaimedDelivery originalClaim = deliveryService.claimNext().getFirst();
+        expireLease(deliveryId);
+        ClaimedDelivery newClaim = deliveryService.claimNext().getFirst();
+        assertThat(newClaim.deliveryId()).isEqualTo(deliveryId);
+        assertThat(newClaim.lockedBy()).isNotEqualTo(originalClaim.lockedBy());
+
+        // when
+        assertThatThrownBy(() -> deliveryService.saveSuccessfulDelivery(originalClaim, NOW))
+                .isInstanceOf(IllegalStateException.class);
+
+        // then
+        assertThat(findAttempts(deliveryId)).isEmpty();
+        deliveryService.saveSuccessfulDelivery(newClaim, NOW);
+        assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+    }
+
+    private void expireLease(UUID deliveryId) {
+        jdbcClient
+                .sql("UPDATE delivery SET locked_until = :expiredAt WHERE id = :deliveryId")
+                .param("expiredAt", NOW.minusSeconds(1).atOffset(ZoneOffset.UTC))
+                .param("deliveryId", deliveryId)
+                .update();
+    }
+
+    private List<RecordedAttempt> findAttempts(UUID deliveryId) {
+        return jdbcClient
+                .sql("""
+                        SELECT attempt_number, outcome
+                        FROM delivery_attempt
+                        WHERE delivery_id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query(RecordedAttempt.class)
+                .list();
     }
 
     private String createNotification() throws Exception {

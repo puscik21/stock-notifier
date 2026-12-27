@@ -129,14 +129,16 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
         }
     }
 
-    public void markDeliveryAsSent(UUID deliveryId, int attemptCount, String lockedBy) {
+    public void markDeliveryAsSent(UUID deliveryId, int attemptCount, String lockedBy, Instant sentAt) {
         int numberOfUpdates = jdbcClient
                 .sql("""
                         UPDATE delivery
-                        SET status = :status, attempt_count = :attemptCount
-                        WHERE id = :deliveryId AND locked_by = :lockedBy;
+                        SET status = :status, attempt_count = :attemptCount, sent_at = :sentAt,
+                            locked_by = NULL, locked_until = NULL
+                        WHERE id = :deliveryId AND status = 'SENDING' AND locked_by = :lockedBy
                         """)
                 .param("status", DeliveryStatus.SENT.name())
+                .param("sentAt", sentAt.atOffset(ZoneOffset.UTC))
                 .param("attemptCount", attemptCount)
                 .param("deliveryId", deliveryId)
                 .param("lockedBy", lockedBy)
