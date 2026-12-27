@@ -1,5 +1,10 @@
 package io.github.puscik21.stock_notifier.notification.domain;
 
-public enum ProvisionResult {
-    SUCCESS, FAILED
+public sealed interface ProvisionResult {
+
+    record Success() implements ProvisionResult {
+    }
+
+    record Failed(String reason) implements ProvisionResult {
+    }
 }

@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 
 @Slf4j
@@ -16,8 +18,8 @@ import java.util.List;
 public class DeliveryWorker {
 
     private final DeliveryClaimService claimService;
-
     private final NotificationProvider notificationProvider;
+    private final Clock clock;
 
     @Scheduled(fixedDelayString = "5s")
     public void deliver() {
@@ -26,6 +28,7 @@ public class DeliveryWorker {
             return;
         }
         for (ClaimedDelivery delivery : deliveries) {
+            Instant startedAt = Instant.now(clock);
             log.info("Sending delivery of id: {} to recipient: {}", delivery.deliveryId(), delivery.recipient());
             NotificationMessage message = NotificationMessage.builder()
                     .deliveryId(delivery.deliveryId())
@@ -36,8 +39,10 @@ public class DeliveryWorker {
                     .build();
             ProvisionResult provisionResult = notificationProvider.provide(message);
             switch (provisionResult) {
-                case SUCCESS -> log.info("SUCCESS"); // TODO: save SENT
-                case FAILED -> log.info("FAILED"); // TODO: save delivery statistic
+                case ProvisionResult.Success ignored ->
+                        claimService.saveSuccessfulDelivery(delivery.deliveryId(), startedAt);
+                case ProvisionResult.Failed(String providerResponse) ->
+                        claimService.saveFailedDelivery(delivery.deliveryId(), startedAt, providerResponse);
             }
         }
     }

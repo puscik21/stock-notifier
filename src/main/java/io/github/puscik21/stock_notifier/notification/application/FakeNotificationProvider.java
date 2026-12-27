@@ -12,6 +12,6 @@ public class FakeNotificationProvider implements NotificationProvider {
     @Override
     public ProvisionResult provide(NotificationMessage message) {
         log.info("Received message: {}", message);
-        return ProvisionResult.SUCCESS;
+        return new ProvisionResult.Success();
     }
 }

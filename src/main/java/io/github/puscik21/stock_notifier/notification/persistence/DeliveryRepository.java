@@ -17,7 +17,7 @@ import java.util.UUID;
 
 @Repository
 @RequiredArgsConstructor
-public class DeliveryRepository {
+public class DeliveryRepository { // TODO: refactor: simplify queries
 
     private final JdbcClient jdbcClient;
     private final Clock clock;
@@ -58,21 +58,17 @@ public class DeliveryRepository {
     public List<ClaimedDelivery> lockForWorker() {
         int batchSize = 1; // TODO: take from config
         OffsetDateTime now = Instant.now(clock).atOffset(ZoneOffset.UTC);
-        OffsetDateTime lockFree = now.minusMinutes(5);
         List<UUID> lockedIds = jdbcClient
                 .sql("""
                         SELECT id
                         FROM delivery
-                        WHERE status = :status
-                          AND next_attempt_at <= :now
-                        OR locked_until <= :lockFree
+                        WHERE status = :status AND next_attempt_at <= :now OR locked_until < :now
                         ORDER BY next_attempt_at, id
                         LIMIT :batchSize
                         FOR UPDATE SKIP LOCKED;
                         """)
                 .param("status", DeliveryStatus.PENDING.name())
                 .param("now", now)
-                .param("lockFree", lockFree)
                 .param("batchSize", batchSize)
                 .query(UUID.class)
                 .list()
@@ -124,6 +120,22 @@ public class DeliveryRepository {
 
         if (numberOfUpdates != lockedIds.size()) {
             throw new IllegalStateException("Could not update the whole batch of deliveries: " + lockedIds);
+        }
+    }
+
+    public void markDeliveryAsSent(UUID deliveryId) {
+        int numberOfUpdates = jdbcClient
+                .sql("""
+                        UPDATE delivery
+                        SET status = :status
+                        WHERE id = deliveryId;
+                        """)
+                .param("deliveryId", deliveryId)
+                .param("status", DeliveryStatus.SENT.name())
+                .update();
+
+        if (numberOfUpdates != 1) {
+            throw new IllegalStateException("Could not mark delivery as SENT, deliveryId: " + deliveryId);
         }
     }
 }
