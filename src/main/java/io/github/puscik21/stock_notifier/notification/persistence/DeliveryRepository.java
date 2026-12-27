@@ -110,7 +110,7 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
     }
 
     private void updateLockedDelivery(OffsetDateTime now, List<UUID> lockedIds) {
-        String lockedBy = "test"; // TODO: sent Provider Id
+        String claimToken = UUID.randomUUID().toString();
         var lockedUntil = now.plusMinutes(5);
         int numberOfUpdates = jdbcClient
                 .sql("""
@@ -120,7 +120,7 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                         """)
                 .param("lockedIds", lockedIds)
                 .param("status", DeliveryStatus.SENDING.name())
-                .param("lockedBy", lockedBy)
+                .param("lockedBy", claimToken)
                 .param("lockedUntil", lockedUntil)
                 .update();
 
