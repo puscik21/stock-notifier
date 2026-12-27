@@ -11,7 +11,7 @@ public record DeliveryAttempt(
         int attemptNumber,
         Instant startedAt,
         Instant finishedAt,
-        String outcome,
+        DeliveryOutcome outcome,
         String providerResponse
 ) {
 }

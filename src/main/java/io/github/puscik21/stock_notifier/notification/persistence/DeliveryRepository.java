@@ -62,12 +62,14 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .sql("""
                         SELECT id
                         FROM delivery
-                        WHERE status = :status AND next_attempt_at <= :now OR locked_until < :now
+                        WHERE (status = :statusPending AND next_attempt_at <= :now)
+                        OR (status = :statusSending AND locked_until < :now)
                         ORDER BY next_attempt_at, id
                         LIMIT :batchSize
                         FOR UPDATE SKIP LOCKED;
                         """)
-                .param("status", DeliveryStatus.PENDING.name())
+                .param("statusPending", DeliveryStatus.PENDING.name())
+                .param("statusSending", DeliveryStatus.SENDING.name())
                 .param("now", now)
                 .param("batchSize", batchSize)
                 .query(UUID.class)
@@ -85,6 +87,9 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                         SELECT
                             d.id AS delivery_id,
                             d.recipient,
+                            d.attempt_count,
+                            d.max_attempts,
+                            d.locked_by,
                             e.ticker,
                             e.title,
                             e.source_url,
@@ -99,7 +104,6 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .stream()
                 .filter(Objects::nonNull) // TODO: rethink if needed
                 .toList();
-
         return deliveries;
     }
 
@@ -123,19 +127,43 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
         }
     }
 
-    public void markDeliveryAsSent(UUID deliveryId) {
+    public void markDeliveryAsSent(UUID deliveryId, int attemptCount, String lockedBy) {
         int numberOfUpdates = jdbcClient
                 .sql("""
                         UPDATE delivery
-                        SET status = :status
-                        WHERE id = deliveryId;
+                        SET status = :status, attempt_count = :attemptCount
+                        WHERE id = :deliveryId AND locked_by = :lockedBy;
                         """)
-                .param("deliveryId", deliveryId)
                 .param("status", DeliveryStatus.SENT.name())
+                .param("attemptCount", attemptCount)
+                .param("deliveryId", deliveryId)
+                .param("lockedBy", lockedBy)
                 .update();
 
         if (numberOfUpdates != 1) {
             throw new IllegalStateException("Could not mark delivery as SENT, deliveryId: " + deliveryId);
         }
     }
+
+    public void updateDeliveryAfterFailure(DeliveryFailureUpdate update) {
+        int numberOfUpdates = jdbcClient
+                .sql("""
+                        UPDATE delivery
+                        SET status = :status, attempt_count = :attemptCount, last_error = :lastError, sent_at = :sentAt, next_attempt_at = :nextAttemptAt
+                        WHERE id = :deliveryId AND locked_by = :lockedBy;
+                        """)
+                .param("status", update.status())
+                .param("attemptCount", update.attemptCount())
+                .param("lastError", update.lastError())
+                .param("sentAt", update.sentAt())
+                .param("nextAttemptAt", update.nextAttemptAt())
+                .param("deliveryId", update.deliveryId())
+                .param("lockedBy", update.lockedBy())
+                .update();
+
+        if (numberOfUpdates != 1) {
+            throw new IllegalStateException("Could not update delivery, deliveryId: " + update.deliveryId());
+        }
+    }
 }
+

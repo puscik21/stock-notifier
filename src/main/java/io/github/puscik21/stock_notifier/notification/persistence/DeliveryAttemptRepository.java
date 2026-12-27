@@ -23,7 +23,7 @@ public class DeliveryAttemptRepository {
                 .param("attemptNumber", attempt.attemptNumber())
                 .param("startedAt", attempt.startedAt().atOffset(ZoneOffset.UTC))
                 .param("finishedAt", attempt.finishedAt().atOffset(ZoneOffset.UTC))
-                .param("outcome", attempt.outcome())
+                .param("outcome", attempt.outcome().name())
                 .param("providerResponse", attempt.providerResponse())
                 .update();
         if (rowsAffected != 1) {

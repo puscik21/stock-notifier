@@ -40,9 +40,9 @@ public class DeliveryWorker {
             ProvisionResult provisionResult = notificationProvider.provide(message);
             switch (provisionResult) {
                 case ProvisionResult.Success ignored ->
-                        claimService.saveSuccessfulDelivery(delivery.deliveryId(), startedAt);
+                        claimService.saveSuccessfulDelivery(delivery, startedAt);
                 case ProvisionResult.Failed(String providerResponse) ->
-                        claimService.saveFailedDelivery(delivery.deliveryId(), startedAt, providerResponse);
+                        claimService.saveFailedDelivery(delivery, startedAt, providerResponse);
             }
         }
     }

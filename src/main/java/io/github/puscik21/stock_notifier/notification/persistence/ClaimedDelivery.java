@@ -6,6 +6,9 @@ import java.util.UUID;
 public record ClaimedDelivery(
         UUID deliveryId,
         String recipient,
+        int attemptCount,
+        int maxAttempts,
+        String lockedBy,
         String ticker,
         String title,
         String sourceUrl,
