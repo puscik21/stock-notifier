@@ -15,7 +15,8 @@ public class DeliveryAttemptRepository {
     private final JdbcClient jdbcClient;
 
     public void addNewAttempt(DeliveryAttempt attempt) {
-        int rowsAffected = jdbcClient.sql("""
+        int rowsAffected = jdbcClient.sql(
+                """
                         INSERT INTO delivery_attempt (delivery_id, attempt_number, started_at, finished_at, outcome, provider_response)
                         VALUES (:deliveryId, :attemptNumber, :startedAt, :finishedAt, :outcome, :providerResponse)
                         """)

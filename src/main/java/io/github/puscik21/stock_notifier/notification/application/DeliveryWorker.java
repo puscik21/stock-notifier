@@ -1,6 +1,5 @@
 package io.github.puscik21.stock_notifier.notification.application;
 
-import io.github.puscik21.stock_notifier.notification.domain.NotificationProvider;
 import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import lombok.RequiredArgsConstructor;
@@ -16,12 +15,12 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DeliveryWorker {
 
-    private final DeliveryService claimService;
+    private final DeliveryService deliveryService;
     private final NotificationProvider notificationProvider;
     private final Clock clock;
 
     public void processBatch() {
-        List<ClaimedDelivery> deliveries = claimService.claimNext();
+        List<ClaimedDelivery> deliveries = deliveryService.claimNext();
         if (deliveries.isEmpty()) {
             return;
         }
@@ -37,9 +36,9 @@ public class DeliveryWorker {
                     .build();
             ProvisionResult provisionResult = notificationProvider.provide(message);
             switch (provisionResult) {
-                case ProvisionResult.Success ignored -> claimService.saveSuccessfulDelivery(delivery, startedAt);
+                case ProvisionResult.Success ignored -> deliveryService.saveSuccessfulDelivery(delivery, startedAt);
                 case ProvisionResult.Failed(String providerResponse) ->
-                        claimService.saveFailedDelivery(delivery, startedAt, providerResponse);
+                    deliveryService.saveFailedDelivery(delivery, startedAt, providerResponse);
             }
         }
     }

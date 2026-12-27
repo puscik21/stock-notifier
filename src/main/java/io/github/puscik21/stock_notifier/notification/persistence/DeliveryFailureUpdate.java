@@ -15,5 +15,5 @@ public record DeliveryFailureUpdate(
         String lastError,
         Instant sentAt,
         Instant nextAttemptAt
-        ) {
+) {
 }
