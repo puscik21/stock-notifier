@@ -103,25 +103,24 @@ class DeliveryWorkerIntegrationTests {
                 assertThat(deliveries).hasSize(1);
                 claimAcquired.countDown();
                 boolean released = Boolean.TRUE.equals(
-                        assertDoesNotThrow(() -> allowCommit.await(5, TimeUnit.SECONDS)));
+                        assertDoesNotThrow(() -> allowCommit.await(15, TimeUnit.SECONDS)));
                 assertThat(released)
                         .as("Test allows the first transaction to commit after the second transaction claim")
                         .isTrue();
                 return deliveries;
             }));
 
-            Future<List<ClaimedDelivery>> secondTask = executor.submit(() -> {
+            try {
                 assertThat(claimAcquired.await(5, TimeUnit.SECONDS)).isTrue();
-                List<ClaimedDelivery> deliveries = deliveryService.claimNext();
+
+                Future<List<ClaimedDelivery>> secondTask = executor.submit(deliveryService::claimNext);
+                List<ClaimedDelivery> secondDeliveries = secondTask.get(5, TimeUnit.SECONDS);
+                assertThat(secondDeliveries).isEmpty();
+            } finally {
                 allowCommit.countDown();
-                return deliveries;
-            });
-
+            }
             List<ClaimedDelivery> firstDeliveries = firstTask.get(5, TimeUnit.SECONDS);
-            List<ClaimedDelivery> secondDeliveries = secondTask.get(5, TimeUnit.SECONDS);
-
             assertThat(firstDeliveries).hasSize(1);
-            assertThat(secondDeliveries).hasSize(0);
         }
     }
 
