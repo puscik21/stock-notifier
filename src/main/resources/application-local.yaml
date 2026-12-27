@@ -13,3 +13,7 @@ notification:
   recipients:
     - alice@example.test
     - bob@example.test
+  worker:
+    enabled: true
+    poll-delay: PT5S
+  batch-size: 1

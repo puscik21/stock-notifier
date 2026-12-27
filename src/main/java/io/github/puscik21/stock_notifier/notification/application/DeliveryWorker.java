@@ -5,7 +5,6 @@ import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -17,12 +16,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DeliveryWorker {
 
-    private final DeliveryClaimService claimService;
+    private final DeliveryService claimService;
     private final NotificationProvider notificationProvider;
     private final Clock clock;
 
-    @Scheduled(fixedDelayString = "5s")
-    public void deliver() {
+    public void processBatch() {
         List<ClaimedDelivery> deliveries = claimService.claimNext();
         if (deliveries.isEmpty()) {
             return;
@@ -39,8 +37,7 @@ public class DeliveryWorker {
                     .build();
             ProvisionResult provisionResult = notificationProvider.provide(message);
             switch (provisionResult) {
-                case ProvisionResult.Success ignored ->
-                        claimService.saveSuccessfulDelivery(delivery, startedAt);
+                case ProvisionResult.Success ignored -> claimService.saveSuccessfulDelivery(delivery, startedAt);
                 case ProvisionResult.Failed(String providerResponse) ->
                         claimService.saveFailedDelivery(delivery, startedAt, providerResponse);
             }

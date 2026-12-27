@@ -4,6 +4,7 @@ import io.github.puscik21.stock_notifier.notification.domain.delivery.Delivery;
 import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliveryStatus;
 import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliverySummary;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -19,6 +20,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class DeliveryRepository { // TODO: refactor: simplify queries
 
+    @Value("${notification.batch-size:1}")
+    private int batchSize;
     private final JdbcClient jdbcClient;
     private final Clock clock;
 
@@ -56,7 +59,6 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
     }
 
     public List<ClaimedDelivery> lockForWorker() {
-        int batchSize = 1; // TODO: take from config
         OffsetDateTime now = Instant.now(clock).atOffset(ZoneOffset.UTC);
         List<UUID> lockedIds = jdbcClient
                 .sql("""

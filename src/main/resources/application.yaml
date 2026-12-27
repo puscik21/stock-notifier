@@ -1,3 +1,9 @@
 spring:
   application:
     name: stock-notifier
+
+notification:
+  worker:
+    enabled: true
+    poll-delay: PT5S
+  batch-size: 5

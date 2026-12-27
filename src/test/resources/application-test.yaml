@@ -2,3 +2,6 @@ notification:
   recipients:
     - alice@example.test
     - bob@example.test
+  worker:
+    enabled: false
+  batch-size: 1

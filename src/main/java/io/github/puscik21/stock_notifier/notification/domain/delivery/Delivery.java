@@ -9,7 +9,7 @@ public record Delivery(
         String recipient,
         DeliveryChannel channel,
         DeliveryStatus status,
-        Instant nextAttemptAt, // TODO: implement usage of that
+        Instant nextAttemptAt,
         Instant expiresAt
 ) {
 }
