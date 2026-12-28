@@ -13,6 +13,8 @@ notification:
   recipients:
     - alice@example.test
     - bob@example.test
+  fake-provider:
+    enabled: true
   worker:
     enabled: true
     poll-delay: PT5S

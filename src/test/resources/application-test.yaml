@@ -2,6 +2,8 @@ notification:
   recipients:
     - alice@example.test
     - bob@example.test
+  fake-provider:
+    enabled: true
   worker:
     enabled: false
   batch-size: 1

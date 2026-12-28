@@ -90,7 +90,6 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                             d.id AS delivery_id,
                             d.recipient,
                             d.attempt_count,
-                            d.max_attempts,
                             d.locked_by,
                             e.ticker,
                             e.title,
@@ -129,8 +128,8 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
         }
     }
 
-    public void markDeliveryAsSent(UUID deliveryId, int attemptCount, String lockedBy, Instant sentAt) {
-        int numberOfUpdates = jdbcClient
+    public boolean markDeliveryAsSent(UUID deliveryId, int attemptCount, String lockedBy, Instant sentAt) {
+        return jdbcClient
                 .sql("""
                         UPDATE delivery
                         SET status = :status, attempt_count = :attemptCount, sent_at = :sentAt,
@@ -142,32 +141,6 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .param("attemptCount", attemptCount)
                 .param("deliveryId", deliveryId)
                 .param("lockedBy", lockedBy)
-                .update();
-
-        if (numberOfUpdates != 1) {
-            throw new IllegalStateException("Could not mark delivery as SENT, deliveryId: " + deliveryId);
-        }
-    }
-
-    public void updateDeliveryAfterFailure(DeliveryFailureUpdate update) {
-        int numberOfUpdates = jdbcClient
-                .sql("""
-                        UPDATE delivery
-                        SET status = :status, attempt_count = :attemptCount, last_error = :lastError, sent_at = :sentAt, next_attempt_at = :nextAttemptAt
-                        WHERE id = :deliveryId AND locked_by = :lockedBy;
-                        """)
-                .param("status", update.status())
-                .param("attemptCount", update.attemptCount())
-                .param("lastError", update.lastError())
-                .param("sentAt", update.sentAt())
-                .param("nextAttemptAt", update.nextAttemptAt())
-                .param("deliveryId", update.deliveryId())
-                .param("lockedBy", update.lockedBy())
-                .update();
-
-        if (numberOfUpdates != 1) {
-            throw new IllegalStateException("Could not update delivery, deliveryId: " + update.deliveryId());
-        }
+                .update() == 1;
     }
 }
-

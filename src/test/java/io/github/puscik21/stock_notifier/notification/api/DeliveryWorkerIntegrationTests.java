@@ -4,7 +4,6 @@ import io.github.puscik21.stock_notifier.notification.application.DeliveryServic
 import io.github.puscik21.stock_notifier.notification.application.DeliveryWorker;
 import io.github.puscik21.stock_notifier.notification.application.FakeNotificationProvider;
 import io.github.puscik21.stock_notifier.notification.application.NotificationMessage;
-import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +17,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -33,17 +33,19 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.github.puscik21.stock_notifier.notification.api.NotificationRequestFixtures.aNotificationRequest;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @Testcontainers
-@SpringBootTest(properties = "notification.recipients[0]=alice@example.test")
+@SpringBootTest(properties = {"notification.recipients[0]=alice@example.test", "notification.batch-size=2"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Sql(statements = "TRUNCATE TABLE delivery_attempt, delivery, news_event")
@@ -65,7 +67,7 @@ class DeliveryWorkerIntegrationTests {
     @Autowired
     private DeliveryWorker deliveryWorker;
 
-    @Autowired
+    @MockitoSpyBean
     private FakeNotificationProvider provider;
 
     @Autowired
@@ -165,7 +167,7 @@ class DeliveryWorkerIntegrationTests {
                 originalClaim.sourceUrl(),
                 originalClaim.recipient()
         );
-        assertThat(provider.provide(message)).isEqualTo(new ProvisionResult.Success());
+        provider.provide(message);
         expireLease(deliveryId);
 
         // when
@@ -182,7 +184,7 @@ class DeliveryWorkerIntegrationTests {
     }
 
     @Test
-    void rejectsCompletionFromPreviousClaimAfterDeliveryIsReclaimed() throws Exception {
+    void ignoresCompletionFromPreviousClaimAfterDeliveryIsReclaimed() throws Exception {
         // given
         UUID deliveryId = findDeliveryId(createNotification());
         ClaimedDelivery originalClaim = deliveryService.claimNext().getFirst();
@@ -192,13 +194,47 @@ class DeliveryWorkerIntegrationTests {
         assertThat(newClaim.lockedBy()).isNotEqualTo(originalClaim.lockedBy());
 
         // when
-        assertThatThrownBy(() -> deliveryService.saveSuccessfulDelivery(originalClaim, NOW))
-                .isInstanceOf(IllegalStateException.class);
+        deliveryService.saveSuccessfulDelivery(originalClaim, NOW);
 
         // then
         assertThat(findAttempts(deliveryId)).isEmpty();
         deliveryService.saveSuccessfulDelivery(newClaim, NOW);
         assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+    }
+
+    @Test
+    void completesRemainingDeliveriesAfterLostClaim() throws Exception {
+        // given
+        String firstLocation = createNotification();
+        String secondLocation = createNotification();
+        UUID firstId = findDeliveryId(firstLocation);
+        UUID secondId = findDeliveryId(secondLocation);
+        AtomicReference<UUID> lostClaimId = new AtomicReference<>();
+        doAnswer(invocation -> {
+            NotificationMessage message = invocation.getArgument(0);
+            if (lostClaimId.compareAndSet(null, message.deliveryId())) {
+                expireLease(message.deliveryId());
+                assertThat(deliveryService.claimNext())
+                        .extracting(ClaimedDelivery::deliveryId)
+                        .containsExactly(message.deliveryId());
+            }
+            return invocation.callRealMethod();
+        }).when(provider).provide(any(NotificationMessage.class));
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        UUID lostId = lostClaimId.get();
+        assertThat(lostId).isIn(firstId, secondId);
+        assertThat(findAttempts(lostId)).isEmpty();
+        boolean firstClaimLost = firstId.equals(lostId);
+        UUID remainingId = firstClaimLost ? secondId : firstId;
+        String remainingLocation = firstClaimLost ? secondLocation : firstLocation;
+        assertThat(findAttempts(remainingId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+        mockMvc.perform(get(remainingLocation))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notificationStatus").value("COMPLETED"));
     }
 
     private void expireLease(UUID deliveryId) {

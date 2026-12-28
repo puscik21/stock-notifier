@@ -3,7 +3,9 @@ spring:
     name: stock-notifier
 
 notification:
+  fake-provider:
+    enabled: false
   worker:
-    enabled: true
+    enabled: false
     poll-delay: PT5S
   batch-size: 5
