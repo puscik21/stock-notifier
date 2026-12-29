@@ -43,12 +43,22 @@ public class DeliveryWorker {
                 // TODO: Persist failures and release the lease through DeliveryService.
                 log.warn("Provider failed for delivery {}", delivery.deliveryId());
                 var status = HttpStatus.valueOf(statusCode);
+                // TODO: implement rule about max attempts
                 if (status.is5xxServerError()) {
-                    log.warn("CHANGE ME: Implement retry mechanism");
+                    log.warn(
+                            "Could not send delivery of id: {}. Returned status code: {}. \nWill retry, current attempt number is: {}",
+                            delivery.deliveryId(), statusCode, delivery.attemptCount()
+                    );
+                    deliveryService.saveFailedAttemptForRetry(delivery, startedAt, reason);
+                    continue;
                 } else if (status.isSameCodeAs(HttpStatus.TOO_MANY_REQUESTS)) {
                     log.warn("CHANGE ME: Get Retry-After and implement retry");
+                    continue;
                 } else if (status.is4xxClientError()) {
-                    log.warn("Could not send delivery of id: {}", delivery.deliveryId());
+                    log.warn(
+                            "Could not send delivery of id: {}. Returned status code: {}",
+                            delivery.deliveryId(), statusCode
+                    );
                     deliveryService.saveFailedDelivery(delivery, startedAt, reason);
                     continue;
                 }

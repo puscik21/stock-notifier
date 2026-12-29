@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,6 +30,7 @@ public class DeliveryService {
         return deliveryRepository.lockForWorker();
     }
 
+    // TODO: think about refactor - DRYing these methods
     @Transactional
     public void saveSuccessfulDelivery(ClaimedDelivery delivery, Instant startedAt) {
         UUID deliveryId = delivery.deliveryId();
@@ -67,5 +69,36 @@ public class DeliveryService {
                 .providerResponse(providerResponse)
                 .build();
         deliveryAttemptRepository.addNewAttempt(deliveryFailure);
+    }
+
+    @Transactional
+    public void saveFailedAttemptForRetry(ClaimedDelivery delivery, Instant startedAt, String providerResponse) {
+        UUID deliveryId = delivery.deliveryId();
+        Instant sentAt = Instant.now(clock);
+        int attemptNumber = delivery.attemptCount() + 1;
+        Instant nextAttemptAt = calculateBackOffForAttemptCount(sentAt, attemptNumber);
+        if (!deliveryRepository.updateDeliveryAfterFailedAttempt(
+                deliveryId, attemptNumber, delivery.lockedBy(), providerResponse, nextAttemptAt)) {
+            log.debug("Lost claim for delivery {}", deliveryId);
+            return;
+        }
+        DeliveryAttempt deliveryFailure = DeliveryAttempt.builder()
+                .deliveryId(deliveryId)
+                .attemptNumber(attemptNumber)
+                .startedAt(startedAt)
+                .finishedAt(sentAt)
+                .outcome(DeliveryOutcome.FAILURE)
+                .providerResponse(providerResponse)
+                .build();
+        deliveryAttemptRepository.addNewAttempt(deliveryFailure);
+    }
+
+    private static Instant calculateBackOffForAttemptCount(Instant now, int count) {
+        return switch (count) {
+            case 1 -> now.plus(1, ChronoUnit.MINUTES);
+            case 2 -> now.plus(5, ChronoUnit.MINUTES);
+            case 3 -> now.plus(15, ChronoUnit.MINUTES);
+            default -> now.plus(60, ChronoUnit.MINUTES);
+        };
     }
 }

@@ -32,6 +32,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -41,10 +42,7 @@ import static io.github.puscik21.stock_notifier.notification.api.NotificationReq
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -150,6 +148,61 @@ class DeliveryWorkerIntegrationTests {
                 .param("deliveryId", sentId)
                 .query(String.class)
                 .single()).isEqualTo("SENT");
+    }
+
+    @Test
+    void recordsRetryableFailureAndSendsRemainingDelivery() throws Exception {
+        // given
+        createNotification();
+        createNotification();
+        String reason = "Invalid recipient";
+        doReturn(new ProvisionResult.HttpFailure(500, reason))
+                .doCallRealMethod()
+                .when(provider)
+                .provide(any(NotificationMessage.class));
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        ArgumentCaptor<NotificationMessage> messages = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(provider, times(2)).provide(messages.capture());
+        UUID pendingId = messages.getAllValues().getFirst().deliveryId();
+        UUID sentId = messages.getAllValues().getLast().deliveryId();
+        assertThat(sentId).isNotEqualTo(pendingId);
+        assertThat(findAttempts(pendingId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
+        assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+        assertThat(jdbcClient
+                .sql("""
+                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until, next_attempt_at
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", pendingId)
+                .query()
+                .singleRow())
+                .containsEntry("status", "PENDING")
+                .containsEntry("attempt_count", 1)
+                .containsEntry("last_error", reason)
+                .containsEntry("sent_at", null)
+                .containsEntry("locked_by", null)
+                .containsEntry("locked_until", null);
+        assertThat(jdbcClient
+                .sql("SELECT status FROM delivery WHERE id = :deliveryId")
+                .param("deliveryId", sentId)
+                .query(String.class)
+                .single()).isEqualTo("SENT");
+        Instant savedTimestampForRetry = jdbcClient
+                .sql("""
+                        SELECT next_attempt_at
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", pendingId)
+                .query(OffsetDateTime.class)
+                .single()
+                .toInstant();
+        assertThat(savedTimestampForRetry).isEqualTo(NOW.plus(1, ChronoUnit.MINUTES));
     }
 
     @Test

@@ -161,4 +161,21 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .param("lockedBy", lockedBy)
                 .update() == 1;
     }
+
+    public boolean updateDeliveryAfterFailedAttempt(UUID deliveryId, int attemptCount, String lockedBy, String lastError, Instant nextAttemptAt) {
+        return jdbcClient
+                .sql("""
+                        UPDATE delivery
+                        SET status = :status, attempt_count = :attemptCount, last_error = :lastError, next_attempt_at =:nextAttemptAt,
+                            locked_by = NULL, locked_until = NULL
+                        WHERE id = :deliveryId AND status = 'SENDING' AND locked_by = :lockedBy
+                        """)
+                .param("status", DeliveryStatus.PENDING.name())
+                .param("lastError", lastError)
+                .param("nextAttemptAt", nextAttemptAt.atOffset(ZoneOffset.UTC))
+                .param("attemptCount", attemptCount)
+                .param("deliveryId", deliveryId)
+                .param("lockedBy", lockedBy)
+                .update() == 1;
+    }
 }
