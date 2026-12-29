@@ -1,3 +1,11 @@
 spring:
   application:
     name: stock-notifier
+
+notification:
+  fake-provider:
+    enabled: false
+  worker:
+    enabled: false
+    poll-delay: PT5S
+  batch-size: 5

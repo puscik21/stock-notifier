@@ -65,6 +65,7 @@ public class NotificationService {
 
     private void createDeliveries(NewsEvent newsEvent) {
         log.info("Preparing deliveries for event: {}", newsEvent);
+        // TODO: batch update maybe?
         for (String recipientEmail : properties.recipients()) {
             log.debug("Inserting eventId: '%s' for recipient: '%s'".formatted(newsEvent.id(), recipientEmail));
             Delivery delivery = new Delivery(

@@ -10,5 +10,6 @@ public record Delivery(
         DeliveryChannel channel,
         DeliveryStatus status,
         Instant nextAttemptAt,
-        Instant expiresAt) {
+        Instant expiresAt
+) {
 }

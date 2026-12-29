@@ -22,7 +22,7 @@ IntelliJ formatter: **Settings → Editor → Code Style → Java → Scheme →
 
 If port 5432 is already in use, change the host port in `compose.yaml` and the datasource URL in `src/main/resources/application-local.yaml`.
 
-Configure local recipients in `src/main/resources/application-local.yaml`.
+Configure local recipients in `src/main/resources/application-local.yaml`. The `local` and `test` profiles enable the in-memory fake via `notification.fake-provider.enabled`. The scheduler is controlled by `notification.worker.enabled`, which the `local` profile enables. When no `NotificationProvider` is configured, deliveries stay pending.
 
 For non-local environments, configure `notification.recipients` and supply database settings via `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD`.
 
