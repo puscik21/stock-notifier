@@ -1,5 +1,6 @@
 package io.github.puscik21.stock_notifier.notification.application;
 
+import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,8 +35,13 @@ public class DeliveryWorker {
                     .sourceUrl(delivery.sourceUrl())
                     .recipient(delivery.recipient())
                     .build();
-            provider.provide(message);
-            deliveryService.saveSuccessfulDelivery(delivery, startedAt);
+            ProvisionResult result = provider.provide(message);
+            if (result instanceof ProvisionResult.Success) {
+                deliveryService.saveSuccessfulDelivery(delivery, startedAt);
+            } else {
+                // TODO: Persist failures and release the lease through DeliveryService.
+                log.warn("Provider failed for delivery {}", delivery.deliveryId());
+            }
         }
     }
 }

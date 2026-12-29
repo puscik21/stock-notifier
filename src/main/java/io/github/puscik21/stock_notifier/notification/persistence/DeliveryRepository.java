@@ -90,6 +90,8 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                             d.id AS delivery_id,
                             d.recipient,
                             d.attempt_count,
+                            d.max_attempts,
+                            d.expires_at,
                             d.locked_by,
                             e.ticker,
                             e.title,
