@@ -4,8 +4,10 @@ import io.github.puscik21.stock_notifier.notification.application.DeliveryServic
 import io.github.puscik21.stock_notifier.notification.application.DeliveryWorker;
 import io.github.puscik21.stock_notifier.notification.application.FakeNotificationProvider;
 import io.github.puscik21.stock_notifier.notification.application.NotificationMessage;
+import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -40,6 +42,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -101,6 +106,50 @@ class DeliveryWorkerIntegrationTests {
                 .query(OffsetDateTime.class)
                 .single()
                 .toInstant()).isEqualTo(NOW);
+    }
+
+    @Test
+    void recordsPermanentFailureAndSendsRemainingDelivery() throws Exception {
+        // given
+        createNotification();
+        createNotification();
+        String reason = "Invalid recipient";
+        doReturn(new ProvisionResult.HttpFailure(400, reason))
+                .doCallRealMethod()
+                .when(provider)
+                .provide(any(NotificationMessage.class));
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        ArgumentCaptor<NotificationMessage> messages = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(provider, times(2)).provide(messages.capture());
+        UUID failedId = messages.getAllValues().getFirst().deliveryId();
+        UUID sentId = messages.getAllValues().getLast().deliveryId();
+        assertThat(sentId).isNotEqualTo(failedId);
+        assertThat(findAttempts(failedId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
+        assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+        assertThat(jdbcClient
+                .sql("""
+                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", failedId)
+                .query()
+                .singleRow())
+                .containsEntry("status", "FAILED")
+                .containsEntry("attempt_count", 1)
+                .containsEntry("last_error", reason)
+                .containsEntry("sent_at", null)
+                .containsEntry("locked_by", null)
+                .containsEntry("locked_until", null);
+        assertThat(jdbcClient
+                .sql("SELECT status FROM delivery WHERE id = :deliveryId")
+                .param("deliveryId", sentId)
+                .query(String.class)
+                .single()).isEqualTo("SENT");
     }
 
     @Test

@@ -32,20 +32,40 @@ public class DeliveryService {
     @Transactional
     public void saveSuccessfulDelivery(ClaimedDelivery delivery, Instant startedAt) {
         UUID deliveryId = delivery.deliveryId();
-        Instant finishedAt = Instant.now(clock);
+        Instant sentAt = Instant.now(clock);
         int attemptNumber = delivery.attemptCount() + 1;
-        if (!deliveryRepository.markDeliveryAsSent(deliveryId, attemptNumber, delivery.lockedBy(), finishedAt)) {
+        if (!deliveryRepository.markDeliveryAsSent(deliveryId, attemptNumber, delivery.lockedBy(), sentAt)) {
             log.debug("Lost claim for delivery {}", deliveryId);
             return;
         }
-
         DeliveryAttempt deliverySuccess = DeliveryAttempt.builder()
                 .deliveryId(deliveryId)
                 .attemptNumber(attemptNumber)
                 .startedAt(startedAt)
-                .finishedAt(finishedAt)
+                .finishedAt(sentAt)
                 .outcome(DeliveryOutcome.SUCCESS)
                 .build();
         deliveryAttemptRepository.addNewAttempt(deliverySuccess);
+    }
+
+    @Transactional
+    public void saveFailedDelivery(ClaimedDelivery delivery, Instant startedAt, String providerResponse) {
+        UUID deliveryId = delivery.deliveryId();
+        Instant sentAt = Instant.now(clock);
+        int attemptNumber = delivery.attemptCount() + 1;
+        if (!deliveryRepository.markDeliveryAsFailed(
+                deliveryId, attemptNumber, delivery.lockedBy(), providerResponse)) {
+            log.debug("Lost claim for delivery {}", deliveryId);
+            return;
+        }
+        DeliveryAttempt deliveryFailure = DeliveryAttempt.builder()
+                .deliveryId(deliveryId)
+                .attemptNumber(attemptNumber)
+                .startedAt(startedAt)
+                .finishedAt(sentAt)
+                .outcome(DeliveryOutcome.FAILURE)
+                .providerResponse(providerResponse)
+                .build();
+        deliveryAttemptRepository.addNewAttempt(deliveryFailure);
     }
 }

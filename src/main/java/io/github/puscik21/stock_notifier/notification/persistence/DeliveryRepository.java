@@ -145,4 +145,20 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .param("lockedBy", lockedBy)
                 .update() == 1;
     }
+
+    public boolean markDeliveryAsFailed(UUID deliveryId, int attemptCount, String lockedBy, String lastError) {
+        return jdbcClient
+                .sql("""
+                        UPDATE delivery
+                        SET status = :status, attempt_count = :attemptCount, last_error = :lastError,
+                            locked_by = NULL, locked_until = NULL
+                        WHERE id = :deliveryId AND status = 'SENDING' AND locked_by = :lockedBy
+                        """)
+                .param("status", DeliveryStatus.FAILED.name())
+                .param("lastError", lastError)
+                .param("attemptCount", attemptCount)
+                .param("deliveryId", deliveryId)
+                .param("lockedBy", lockedBy)
+                .update() == 1;
+    }
 }

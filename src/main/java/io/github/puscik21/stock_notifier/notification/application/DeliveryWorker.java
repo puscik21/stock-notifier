@@ -4,6 +4,7 @@ import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -38,9 +39,21 @@ public class DeliveryWorker {
             ProvisionResult result = provider.provide(message);
             if (result instanceof ProvisionResult.Success) {
                 deliveryService.saveSuccessfulDelivery(delivery, startedAt);
-            } else {
+            } else if (result instanceof ProvisionResult.HttpFailure(int statusCode, String reason)) {
                 // TODO: Persist failures and release the lease through DeliveryService.
                 log.warn("Provider failed for delivery {}", delivery.deliveryId());
+                var status = HttpStatus.valueOf(statusCode);
+                if (status.is5xxServerError()) {
+                    log.warn("CHANGE ME: Implement retry mechanism");
+                } else if (status.isSameCodeAs(HttpStatus.TOO_MANY_REQUESTS)) {
+                    log.warn("CHANGE ME: Get Retry-After and implement retry");
+                } else if (status.is4xxClientError()) {
+                    log.warn("Could not send delivery of id: {}", delivery.deliveryId());
+                    deliveryService.saveFailedDelivery(delivery, startedAt, reason);
+                    continue;
+                }
+                throw new UnsupportedOperationException(
+                        "Received ProvisionResult.HttpFailure unexpected status:" + statusCode);
             }
         }
     }
