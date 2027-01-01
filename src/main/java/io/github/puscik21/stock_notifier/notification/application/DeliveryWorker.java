@@ -1,10 +1,10 @@
 package io.github.puscik21.stock_notifier.notification.application;
 
 import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
+import io.github.puscik21.stock_notifier.notification.domain.delivery.DeliveryStatus;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -17,7 +17,8 @@ import java.util.Optional;
 public class DeliveryWorker {
 
     private final DeliveryService deliveryService;
-    private final Optional<NotificationProvider> notificationProvider;
+    private final Optional<NotificationProvider> notificationProvider; // TODO: rethink if Optional is solid solution here
+    private final DeliveryRetryPolicy retryPolicy;
     private final Clock clock;
 
     public void processBatch() {
@@ -37,34 +38,27 @@ public class DeliveryWorker {
                     .recipient(delivery.recipient())
                     .build();
             ProvisionResult result = provider.provide(message);
-            if (result instanceof ProvisionResult.Success) {
-                deliveryService.saveSuccessfulDelivery(delivery, startedAt);
-            } else if (result instanceof ProvisionResult.HttpFailure(int statusCode, String reason)) {
-                // TODO: Persist failures and release the lease through DeliveryService.
-                log.warn("Provider failed for delivery {}", delivery.deliveryId());
-                var status = HttpStatus.valueOf(statusCode);
-                // TODO: implement rule about max attempts
-                if (status.is5xxServerError()) {
-                    log.warn(
-                            "Could not send delivery of id: {}. Returned status code: {}. \nWill retry, current attempt number is: {}",
-                            delivery.deliveryId(), statusCode, delivery.attemptCount()
-                    );
-                    deliveryService.saveFailedAttemptForRetry(delivery, startedAt, reason);
-                    continue;
-                } else if (status.isSameCodeAs(HttpStatus.TOO_MANY_REQUESTS)) {
-                    log.warn("CHANGE ME: Get Retry-After and implement retry");
-                    continue;
-                } else if (status.is4xxClientError()) {
-                    log.warn(
-                            "Could not send delivery of id: {}. Returned status code: {}",
-                            delivery.deliveryId(), statusCode
-                    );
-                    deliveryService.saveFailedDelivery(delivery, startedAt, reason);
-                    continue;
+            RetryDecision decision = retryPolicy.decide(delivery, result);
+            switch (decision) {
+                case RetryDecision.Skip ignored -> deliveryService.saveSuccessfulDelivery(delivery, startedAt);
+                case RetryDecision.Retry(String reason, Instant nextAttemptAt) -> {
+                    if (deliveryService.saveFailedAttemptForRetry(delivery, startedAt, reason, nextAttemptAt)) {
+                        log.warn("Delivery {} failed on attempt {}; retry scheduled for {}",
+                                delivery.deliveryId(), delivery.attemptCount() + 1, nextAttemptAt);
+                    }
                 }
-                throw new UnsupportedOperationException(
-                        "Received ProvisionResult.HttpFailure unexpected status:" + statusCode);
+                case RetryDecision.PermanentFailure(String reason) ->
+                    recordTerminalFailure(delivery, startedAt, reason, DeliveryStatus.FAILED);
+                case RetryDecision.Expired(String reason) ->
+                    recordTerminalFailure(delivery, startedAt, reason, DeliveryStatus.EXPIRED);
             }
+        }
+    }
+
+    private void recordTerminalFailure(ClaimedDelivery delivery, Instant startedAt, String reason, DeliveryStatus status) {
+        if (deliveryService.saveTerminalFailure(delivery, startedAt, reason, status)) {
+            log.warn("Delivery {} ended as {} after failed attempt {}",
+                    delivery.deliveryId(), status, delivery.attemptCount() + 1);
         }
     }
 }

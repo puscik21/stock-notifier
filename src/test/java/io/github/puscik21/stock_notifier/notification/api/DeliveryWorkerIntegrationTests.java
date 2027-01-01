@@ -32,20 +32,28 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.github.puscik21.stock_notifier.notification.api.NotificationRequestFixtures.aNotificationRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers
 @SpringBootTest(properties = {"notification.recipients[0]=alice@example.test", "notification.batch-size=2"})
@@ -112,7 +120,7 @@ class DeliveryWorkerIntegrationTests {
         createNotification();
         createNotification();
         String reason = "Invalid recipient";
-        doReturn(new ProvisionResult.HttpFailure(400, reason))
+        doReturn(new ProvisionResult.HttpFailure(400, reason, null))
                 .doCallRealMethod()
                 .when(provider)
                 .provide(any(NotificationMessage.class));
@@ -155,8 +163,8 @@ class DeliveryWorkerIntegrationTests {
         // given
         createNotification();
         createNotification();
-        String reason = "Invalid recipient";
-        doReturn(new ProvisionResult.HttpFailure(500, reason))
+        String reason = "Provider unavailable";
+        doReturn(new ProvisionResult.HttpFailure(500, reason, null))
                 .doCallRealMethod()
                 .when(provider)
                 .provide(any(NotificationMessage.class));
@@ -174,7 +182,7 @@ class DeliveryWorkerIntegrationTests {
         assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
         assertThat(jdbcClient
                 .sql("""
-                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until, next_attempt_at
+                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until
                         FROM delivery
                         WHERE id = :deliveryId
                         """)
@@ -202,7 +210,49 @@ class DeliveryWorkerIntegrationTests {
                 .query(OffsetDateTime.class)
                 .single()
                 .toInstant();
-        assertThat(savedTimestampForRetry).isEqualTo(NOW.plus(1, ChronoUnit.MINUTES));
+        assertThat(savedTimestampForRetry).isBetween(NOW.plusSeconds(45), NOW.plusSeconds(75));
+    }
+
+    @Test
+    void expiresDeliveryAndRecordsFailureWhenRetryAfterReachesExpiry() throws Exception {
+        // given
+        UUID deliveryId = findDeliveryId(createNotification());
+        String reason = "Rate limited";
+        doReturn(new ProvisionResult.HttpFailure(429, reason, NOW.plusSeconds(86_400)))
+                .when(provider)
+                .provide(any(NotificationMessage.class));
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        assertThat(jdbcClient
+                .sql("""
+                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query()
+                .singleRow())
+                .containsEntry("status", "EXPIRED")
+                .containsEntry("attempt_count", 1)
+                .containsEntry("last_error", reason)
+                .containsEntry("sent_at", null)
+                .containsEntry("locked_by", null)
+                .containsEntry("locked_until", null);
+        assertThat(jdbcClient
+                .sql("""
+                        SELECT attempt_number, outcome, provider_response
+                        FROM delivery_attempt
+                        WHERE delivery_id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query()
+                .singleRow())
+                .containsEntry("attempt_number", 1)
+                .containsEntry("outcome", "FAILURE")
+                .containsEntry("provider_response", reason);
     }
 
     @Test

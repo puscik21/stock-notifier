@@ -146,7 +146,9 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .update() == 1;
     }
 
-    public boolean markDeliveryAsFailed(UUID deliveryId, int attemptCount, String lockedBy, String lastError) {
+    public boolean markDeliveryAfterTerminalFailure(
+                                                    UUID deliveryId, int attemptCount, String lockedBy, String lastError, DeliveryStatus status
+    ) {
         return jdbcClient
                 .sql("""
                         UPDATE delivery
@@ -154,7 +156,7 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                             locked_by = NULL, locked_until = NULL
                         WHERE id = :deliveryId AND status = 'SENDING' AND locked_by = :lockedBy
                         """)
-                .param("status", DeliveryStatus.FAILED.name())
+                .param("status", status.name())
                 .param("lastError", lastError)
                 .param("attemptCount", attemptCount)
                 .param("deliveryId", deliveryId)
