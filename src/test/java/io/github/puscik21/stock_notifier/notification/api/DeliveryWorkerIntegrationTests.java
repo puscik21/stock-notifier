@@ -6,6 +6,7 @@ import io.github.puscik21.stock_notifier.notification.application.FakeNotificati
 import io.github.puscik21.stock_notifier.notification.application.NotificationMessage;
 import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
+import lombok.Builder;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -248,11 +249,17 @@ class DeliveryWorkerIntegrationTests {
 
         // then
         verify(provider, times(2)).provide(any());
-        RecordedDelivery sent = findDeliveryState(deliveryId);
-        assertThat(sent.status()).isEqualTo("SENT");
-        assertThat(sent.attemptCount()).isEqualTo(2);
-        assertThat(sent.lastError()).isEqualTo(reason);
-        assertThat(sent.sentAt()).isEqualTo(nextAttemptAt.atOffset(ZoneOffset.UTC));
+        OffsetDateTime retryAt = nextAttemptAt.atOffset(ZoneOffset.UTC);
+        RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
+                .status("SENT")
+                .attemptCount(2)
+                .lastError(reason)
+                .nextAttemptAt(retryAt)
+                .sentAt(retryAt)
+                .lockedBy(null)
+                .lockedUntil(null)
+                .build();
+        assertThat(findDeliveryState(deliveryId)).isEqualTo(expected);
         assertThat(findAttempts(deliveryId)).containsExactly(
                 new RecordedAttempt(1, "FAILURE"), new RecordedAttempt(2, "SUCCESS")
         );
@@ -487,6 +494,7 @@ class DeliveryWorkerIntegrationTests {
                 .single();
     }
 
+    @Builder(builderMethodName = "aRecordedDelivery")
     private record RecordedDelivery(
             String status,
             int attemptCount,
