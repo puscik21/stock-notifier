@@ -49,6 +49,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -307,7 +308,7 @@ class DeliveryWorkerIntegrationTests {
     }
 
     @Test
-    void completesExpiredDeliveryAfterProviderAlreadyAcceptedIt() throws Exception {
+    void completesExpiredLeaseAfterProviderAlreadyAcceptedIt() throws Exception {
         // given
         String location = createNotification();
         UUID deliveryId = findDeliveryId(location);
@@ -389,9 +390,55 @@ class DeliveryWorkerIntegrationTests {
                 .andExpect(jsonPath("$.notificationStatus").value("COMPLETED"));
     }
 
+    @Test
+    void markExpiredForExpireDelivery() throws Exception {
+        // given
+        String location = createNotification();
+        UUID deliveryId = findDeliveryId(location);
+        expireDelivery(deliveryId);
+
+        // when
+        deliveryWorker.markExpiredDeliveries();
+
+        // then
+        assertThat(jdbcClient
+                .sql("SELECT id FROM delivery WHERE id = :deliveryId AND status = 'EXPIRED'")
+                .param("deliveryId", deliveryId)
+                .query(UUID.class)
+                .optional()
+        ).isPresent();
+        assertThat(findAttempts(deliveryId)).isEmpty();
+        mockMvc.perform(get(location))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notificationStatus").value("FAILED"));
+        verifyNoInteractions(provider);
+    }
+
+    @Test
+    void skipsProviderForExpireDelivery() throws Exception {
+        // given
+        String location = createNotification();
+        UUID deliveryId = findDeliveryId(location);
+        expireDelivery(deliveryId);
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        verifyNoInteractions(provider);
+    }
+
     private void expireLease(UUID deliveryId) {
         jdbcClient
-                .sql("UPDATE delivery SET locked_until = :expiredAt WHERE id = :deliveryId")
+                .sql("UPDATE delivery SET locked_until = :expiredLeaseAt WHERE id = :deliveryId")
+                .param("expiredLeaseAt", NOW.minusSeconds(1).atOffset(ZoneOffset.UTC))
+                .param("deliveryId", deliveryId)
+                .update();
+    }
+
+    private void expireDelivery(UUID deliveryId) {
+        jdbcClient
+                .sql("UPDATE delivery SET expires_at = :expiredAt WHERE id = :deliveryId")
                 .param("expiredAt", NOW.minusSeconds(1).atOffset(ZoneOffset.UTC))
                 .param("deliveryId", deliveryId)
                 .update();

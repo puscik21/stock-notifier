@@ -16,4 +16,9 @@ public class ScheduledDeliveryWorker {
     public void poll() {
         deliveryWorker.processBatch();
     }
+
+    @Scheduled(fixedRateString = "${notification.worker.expire-delay:PT1H}")
+    public void markExpiredDeliveries() {
+        deliveryWorker.markExpiredDeliveries();
+    }
 }

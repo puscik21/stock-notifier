@@ -91,4 +91,11 @@ public class DeliveryService {
                 .build();
         deliveryAttemptRepository.addNewAttempt(deliveryFailure);
     }
+
+    public void markExpired() {
+        int numberOfExpired = deliveryRepository.markExpired();
+        if (numberOfExpired > 0) {
+            log.info("Marked {} deliveries as expired", numberOfExpired);
+        }
+    }
 }

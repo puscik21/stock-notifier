@@ -2,9 +2,13 @@ package io.github.puscik21.stock_notifier.notification.application;
 
 import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -13,16 +17,23 @@ import java.util.Random;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 class DeliveryRetryPolicyTest {
 
     private static final Instant NOW = Instant.parse("2026-12-24T12:00:00Z");
 
-    private final Random random = mock(Random.class);
-    private final DeliveryRetryPolicy retryPolicy = new DeliveryRetryPolicy(Clock.fixed(NOW, ZoneOffset.UTC), random);
+    @Mock
+    private Random random;
+
+    private DeliveryRetryPolicy retryPolicy;
+
+    @BeforeEach
+    void setUp() {
+        retryPolicy = new DeliveryRetryPolicy(Clock.fixed(NOW, ZoneOffset.UTC), random);
+    }
 
     @ParameterizedTest
     @CsvSource({"0, 60, -15", "0, 60, 0", "1, 300, 75", "2, 900, 0", "3, 3600, 900"
@@ -33,13 +44,16 @@ class DeliveryRetryPolicyTest {
         when(random.nextLong(-spread, spread + 1)).thenReturn(jitterSeconds);
 
         // when
-        RetryDecision decision = retryPolicy.decide(claimWithPreviousAttempts(previousAttempts),
-                new ProvisionResult.Timeout());
+        RetryDecision decision = retryPolicy.decide(
+                claimWithPreviousAttempts(previousAttempts),
+                new ProvisionResult.Timeout()
+        );
 
         // then
         assertThat(decision).isEqualTo(new RetryDecision.Retry(
                 "TIMEOUT",
-                NOW.plusSeconds(baseSeconds + jitterSeconds)));
+                NOW.plusSeconds(baseSeconds + jitterSeconds)
+        ));
     }
 
     @Test

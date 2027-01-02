@@ -55,6 +55,10 @@ public class DeliveryWorker {
         }
     }
 
+    public void markExpiredDeliveries() {
+        deliveryService.markExpired();
+    }
+
     private void recordTerminalFailure(ClaimedDelivery delivery, Instant startedAt, String reason, DeliveryStatus status) {
         if (deliveryService.saveTerminalFailure(delivery, startedAt, reason, status)) {
             log.warn("Delivery {} ended as {} after failed attempt {}",

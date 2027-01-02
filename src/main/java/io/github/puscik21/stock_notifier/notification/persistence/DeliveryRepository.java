@@ -64,8 +64,9 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .sql("""
                         SELECT id
                         FROM delivery
-                        WHERE (status = :statusPending AND next_attempt_at <= :now)
-                        OR (status = :statusSending AND locked_until < :now)
+                        WHERE (status = :statusPending AND next_attempt_at <= :now
+                        OR status = :statusSending AND locked_until < :now)
+                        AND expires_at > :now
                         ORDER BY next_attempt_at, id
                         LIMIT :batchSize
                         FOR UPDATE SKIP LOCKED;
@@ -179,5 +180,18 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .param("deliveryId", deliveryId)
                 .param("lockedBy", lockedBy)
                 .update() == 1;
+    }
+
+    public int markExpired() {
+        OffsetDateTime now = Instant.now(clock).atOffset(ZoneOffset.UTC);
+        return jdbcClient
+                .sql("""
+                        UPDATE delivery
+                        SET status = :status, locked_by = NULL, locked_until = NULL
+                        WHERE (status = 'PENDING' OR status = 'SENDING' AND locked_until <= :now) AND expires_at <= :now
+                        """)
+                .param("status", DeliveryStatus.EXPIRED.name())
+                .param("now", now)
+                .update();
     }
 }
