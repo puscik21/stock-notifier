@@ -88,6 +88,9 @@ class DeliveryWorkerIntegrationTests {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @MockitoSpyBean(name = "fixedClock") // using spy, so dont need to setup when() and thenReturn() for mock
+    private Clock clock;
+
     @Test
     void sendsPendingDeliveryAndRecordsSuccessfulAttempt() throws Exception {
         // given
@@ -254,6 +257,89 @@ class DeliveryWorkerIntegrationTests {
                 .containsEntry("attempt_number", 1)
                 .containsEntry("outcome", "FAILURE")
                 .containsEntry("provider_response", reason);
+    }
+
+    @Test
+    void recordsRetryableFailureAndRetriesWithBackoff() throws Exception {
+        // given first attempt failed
+        createNotification();
+        String reason = "Provider unavailable";
+        doReturn(new ProvisionResult.HttpFailure(500, reason, null))
+                .doCallRealMethod()
+                .when(provider)
+                .provide(any(NotificationMessage.class));
+
+        deliveryWorker.processBatch();
+
+        ArgumentCaptor<NotificationMessage> messages = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(provider, times(1)).provide(messages.capture());
+        UUID deliveryId = messages.getAllValues().getFirst().deliveryId();
+        assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
+        assertThat(jdbcClient
+                .sql("""
+                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query()
+                .singleRow())
+                .containsEntry("status", "PENDING")
+                .containsEntry("attempt_count", 1)
+                .containsEntry("last_error", reason)
+                .containsEntry("sent_at", null)
+                .containsEntry("locked_by", null)
+                .containsEntry("locked_until", null);
+        Instant savedTimestampForRetry = jdbcClient
+                .sql("""
+                        SELECT next_attempt_at
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query(OffsetDateTime.class)
+                .single()
+                .toInstant();
+        assertThat(savedTimestampForRetry).isBetween(NOW.plusSeconds(45), NOW.plusSeconds(75));
+
+        // when processBatch triggered once again
+        deliveryWorker.processBatch();
+        // no more messages provided
+        verify(provider, times(1)).provide(any());
+
+        // when processBatch triggered 3rd time, when Clock is after 'next_attempt_at'
+        doReturn(savedTimestampForRetry).when(clock).instant();
+        deliveryWorker.processBatch();
+        // no more messages provided
+        verify(provider, times(2)).provide(any());
+
+        // then delivery is successfully sent
+        assertThat(findAttempts(deliveryId)).containsExactly(
+                new RecordedAttempt(1, "FAILURE"), new RecordedAttempt(2, "SUCCESS")
+        );
+        assertThat(jdbcClient
+                .sql("""
+                        SELECT status, attempt_count, last_error, sent_at
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query()
+                .singleRow())
+                .containsEntry("status", "SENT")
+                .containsEntry("attempt_count", 2)
+                .containsEntry("last_error", reason);
+        Instant retrySentAt = jdbcClient
+                .sql("""
+                        SELECT sent_at
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query(OffsetDateTime.class)
+                .single()
+                .toInstant();
+        assertThat(retrySentAt).isEqualTo(savedTimestampForRetry);
     }
 
     @Test
