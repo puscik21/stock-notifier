@@ -108,7 +108,7 @@ class DeliveryWorkerIntegrationTests {
                 .andExpect(jsonPath("$.notificationStatus").value("COMPLETED"))
                 .andExpect(jsonPath("$.deliveriesStatus.sent").value(1));
         assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
-        RecordedDelivery sent = findDeliveryState(deliveryId);
+        RecordedDelivery sent = findRecordedDelivery(deliveryId);
         assertThat(sent.sentAt()).isEqualTo(NOW.atOffset(ZoneOffset.UTC));
         assertThat(sent.lockedBy()).isNull();
         assertThat(sent.lockedUntil()).isNull();
@@ -142,8 +142,8 @@ class DeliveryWorkerIntegrationTests {
                 .lastError(reason)
                 .nextAttemptAt(NOW.atOffset(ZoneOffset.UTC))
                 .build();
-        assertThat(findDeliveryState(failedId)).isEqualTo(expected);
-        assertThat(findDeliveryState(sentId).status()).isEqualTo("SENT");
+        assertThat(findRecordedDelivery(failedId)).isEqualTo(expected);
+        assertThat(findRecordedDelivery(sentId).status()).isEqualTo("SENT");
     }
 
     @Test
@@ -168,8 +168,8 @@ class DeliveryWorkerIntegrationTests {
         assertThat(sentId).isNotEqualTo(pendingId);
         assertThat(findAttempts(pendingId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
         assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
-        RecordedDelivery pending = findDeliveryState(pendingId);
-        assertThat(findDeliveryState(sentId).status()).isEqualTo("SENT");
+        RecordedDelivery pending = findRecordedDelivery(pendingId);
+        assertThat(findRecordedDelivery(sentId).status()).isEqualTo("SENT");
         assertThat(pending.nextAttemptAt().toInstant()).isBetween(NOW.plusSeconds(45), NOW.plusSeconds(75));
         RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
                 .status("PENDING")
@@ -199,7 +199,7 @@ class DeliveryWorkerIntegrationTests {
                 .lastError(reason)
                 .nextAttemptAt(NOW.atOffset(ZoneOffset.UTC))
                 .build();
-        assertThat(findDeliveryState(deliveryId)).isEqualTo(expected);
+        assertThat(findRecordedDelivery(deliveryId)).isEqualTo(expected);
         assertThat(jdbcClient
                 .sql("""
                         SELECT attempt_number, outcome, provider_response
@@ -216,7 +216,7 @@ class DeliveryWorkerIntegrationTests {
 
     @Test
     void recordsRetryableFailureAndRetriesWithBackoff() throws Exception {
-        // given
+        // given first delivery failed
         UUID deliveryId = findDeliveryId(createNotification());
         String reason = "Provider unavailable";
         doReturn(new ProvisionResult.HttpFailure(500, reason, null))
@@ -228,7 +228,7 @@ class DeliveryWorkerIntegrationTests {
         deliveryWorker.processBatch();
 
         // then
-        RecordedDelivery pending = findDeliveryState(deliveryId);
+        RecordedDelivery pending = findRecordedDelivery(deliveryId);
         assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
 
         Instant nextAttemptAt = pending.nextAttemptAt().toInstant();
@@ -240,10 +240,11 @@ class DeliveryWorkerIntegrationTests {
                 .nextAttemptAt(pending.nextAttemptAt())
                 .build();
         assertThat(pending).isEqualTo(expectedPending);
+        verify(provider, times(1)).provide(any());
 
         // when & then: the retry is not due yet
         deliveryWorker.processBatch();
-        verify(provider).provide(any());
+        verify(provider, times(1)).provide(any());
 
         // when
         doReturn(nextAttemptAt).when(clock).instant();
@@ -261,7 +262,7 @@ class DeliveryWorkerIntegrationTests {
                 .lockedBy(null)
                 .lockedUntil(null)
                 .build();
-        assertThat(findDeliveryState(deliveryId)).isEqualTo(expected);
+        assertThat(findRecordedDelivery(deliveryId)).isEqualTo(expected);
         assertThat(findAttempts(deliveryId)).containsExactly(
                 new RecordedAttempt(1, "FAILURE"), new RecordedAttempt(2, "SUCCESS")
         );
@@ -412,7 +413,7 @@ class DeliveryWorkerIntegrationTests {
         deliveryWorker.markExpiredDeliveries();
 
         // then
-        assertThat(findDeliveryState(deliveryId).status()).isEqualTo("EXPIRED");
+        assertThat(findRecordedDelivery(deliveryId).status()).isEqualTo("EXPIRED");
         assertThat(findAttempts(deliveryId)).isEmpty();
         mockMvc.perform(get(location))
                 .andExpect(status().isOk())
@@ -450,7 +451,7 @@ class DeliveryWorkerIntegrationTests {
                 .update();
     }
 
-    private RecordedDelivery findDeliveryState(UUID deliveryId) {
+    private RecordedDelivery findRecordedDelivery(UUID deliveryId) {
         return jdbcClient
                 .sql("""
                         SELECT status, attempt_count, last_error, next_attempt_at, sent_at, locked_by, locked_until
