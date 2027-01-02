@@ -136,13 +136,13 @@ class DeliveryWorkerIntegrationTests {
         assertThat(sentId).isNotEqualTo(failedId);
         assertThat(findAttempts(failedId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
         assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
-        RecordedDelivery failed = findDeliveryState(failedId);
-        assertThat(failed.status()).isEqualTo("FAILED");
-        assertThat(failed.attemptCount()).isEqualTo(1);
-        assertThat(failed.lastError()).isEqualTo(reason);
-        assertThat(failed.sentAt()).isNull();
-        assertThat(failed.lockedBy()).isNull();
-        assertThat(failed.lockedUntil()).isNull();
+        RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
+                .status("FAILED")
+                .attemptCount(1)
+                .lastError(reason)
+                .nextAttemptAt(NOW.atOffset(ZoneOffset.UTC))
+                .build();
+        assertThat(findDeliveryState(failedId)).isEqualTo(expected);
         assertThat(findDeliveryState(sentId).status()).isEqualTo("SENT");
     }
 
@@ -169,14 +169,15 @@ class DeliveryWorkerIntegrationTests {
         assertThat(findAttempts(pendingId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
         assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
         RecordedDelivery pending = findDeliveryState(pendingId);
-        assertThat(pending.status()).isEqualTo("PENDING");
-        assertThat(pending.attemptCount()).isEqualTo(1);
-        assertThat(pending.lastError()).isEqualTo(reason);
-        assertThat(pending.sentAt()).isNull();
-        assertThat(pending.lockedBy()).isNull();
-        assertThat(pending.lockedUntil()).isNull();
         assertThat(findDeliveryState(sentId).status()).isEqualTo("SENT");
         assertThat(pending.nextAttemptAt().toInstant()).isBetween(NOW.plusSeconds(45), NOW.plusSeconds(75));
+        RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
+                .status("PENDING")
+                .attemptCount(1)
+                .lastError(reason)
+                .nextAttemptAt(pending.nextAttemptAt())
+                .build();
+        assertThat(pending).isEqualTo(expected);
     }
 
     @Test
@@ -192,13 +193,13 @@ class DeliveryWorkerIntegrationTests {
         deliveryWorker.processBatch();
 
         // then
-        RecordedDelivery expired = findDeliveryState(deliveryId);
-        assertThat(expired.status()).isEqualTo("EXPIRED");
-        assertThat(expired.attemptCount()).isEqualTo(1);
-        assertThat(expired.lastError()).isEqualTo(reason);
-        assertThat(expired.sentAt()).isNull();
-        assertThat(expired.lockedBy()).isNull();
-        assertThat(expired.lockedUntil()).isNull();
+        RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
+                .status("EXPIRED")
+                .attemptCount(1)
+                .lastError(reason)
+                .nextAttemptAt(NOW.atOffset(ZoneOffset.UTC))
+                .build();
+        assertThat(findDeliveryState(deliveryId)).isEqualTo(expected);
         assertThat(jdbcClient
                 .sql("""
                         SELECT attempt_number, outcome, provider_response
@@ -228,16 +229,17 @@ class DeliveryWorkerIntegrationTests {
 
         // then
         RecordedDelivery pending = findDeliveryState(deliveryId);
-        assertThat(pending.status()).isEqualTo("PENDING");
-        assertThat(pending.attemptCount()).isEqualTo(1);
-        assertThat(pending.lastError()).isEqualTo(reason);
-        assertThat(pending.sentAt()).isNull();
-        assertThat(pending.lockedBy()).isNull();
-        assertThat(pending.lockedUntil()).isNull();
         assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
 
         Instant nextAttemptAt = pending.nextAttemptAt().toInstant();
         assertThat(nextAttemptAt).isAfter(NOW);
+        RecordedDelivery expectedPending = RecordedDelivery.aRecordedDelivery()
+                .status("PENDING")
+                .attemptCount(1)
+                .lastError(reason)
+                .nextAttemptAt(pending.nextAttemptAt())
+                .build();
+        assertThat(pending).isEqualTo(expectedPending);
 
         // when & then: the retry is not due yet
         deliveryWorker.processBatch();
