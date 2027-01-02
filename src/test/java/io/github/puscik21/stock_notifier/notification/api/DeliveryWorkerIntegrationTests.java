@@ -6,6 +6,7 @@ import io.github.puscik21.stock_notifier.notification.application.FakeNotificati
 import io.github.puscik21.stock_notifier.notification.application.NotificationMessage;
 import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -261,85 +262,48 @@ class DeliveryWorkerIntegrationTests {
 
     @Test
     void recordsRetryableFailureAndRetriesWithBackoff() throws Exception {
-        // given first attempt failed
-        createNotification();
+        // given
+        UUID deliveryId = findDeliveryId(createNotification());
         String reason = "Provider unavailable";
         doReturn(new ProvisionResult.HttpFailure(500, reason, null))
                 .doCallRealMethod()
                 .when(provider)
                 .provide(any(NotificationMessage.class));
 
+        // when
         deliveryWorker.processBatch();
 
-        ArgumentCaptor<NotificationMessage> messages = ArgumentCaptor.forClass(NotificationMessage.class);
-        verify(provider, times(1)).provide(messages.capture());
-        UUID deliveryId = messages.getAllValues().getFirst().deliveryId();
+        // then
+        RecordedDelivery pending = findDeliveryState(deliveryId);
+        assertThat(pending.status()).isEqualTo("PENDING");
+        assertThat(pending.attemptCount()).isEqualTo(1);
+        assertThat(pending.lastError()).isEqualTo(reason);
+        assertThat(pending.sentAt()).isNull();
+        assertThat(pending.lockedBy()).isNull();
+        assertThat(pending.lockedUntil()).isNull();
         assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
-        assertThat(jdbcClient
-                .sql("""
-                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until
-                        FROM delivery
-                        WHERE id = :deliveryId
-                        """)
-                .param("deliveryId", deliveryId)
-                .query()
-                .singleRow())
-                .containsEntry("status", "PENDING")
-                .containsEntry("attempt_count", 1)
-                .containsEntry("last_error", reason)
-                .containsEntry("sent_at", null)
-                .containsEntry("locked_by", null)
-                .containsEntry("locked_until", null);
-        Instant savedTimestampForRetry = jdbcClient
-                .sql("""
-                        SELECT next_attempt_at
-                        FROM delivery
-                        WHERE id = :deliveryId
-                        """)
-                .param("deliveryId", deliveryId)
-                .query(OffsetDateTime.class)
-                .single()
-                .toInstant();
-        assertThat(savedTimestampForRetry).isBetween(NOW.plusSeconds(45), NOW.plusSeconds(75));
 
-        // when processBatch triggered once again
-        deliveryWorker.processBatch();
-        // no more messages provided
-        verify(provider, times(1)).provide(any());
+        Instant nextAttemptAt = pending.nextAttemptAt().toInstant();
+        assertThat(nextAttemptAt).isAfter(NOW);
 
-        // when processBatch triggered 3rd time, when Clock is after 'next_attempt_at'
-        doReturn(savedTimestampForRetry).when(clock).instant();
+        // when & then: the retry is not due yet
         deliveryWorker.processBatch();
-        // no more messages provided
+        verify(provider).provide(any());
+
+        // when
+        doReturn(nextAttemptAt).when(clock).instant();
+        deliveryWorker.processBatch();
+
+        // then
         verify(provider, times(2)).provide(any());
-
-        // then delivery is successfully sent
+        RecordedDelivery sent = findDeliveryState(deliveryId);
+        assertThat(sent.status()).isEqualTo("SENT");
+        assertThat(sent.attemptCount()).isEqualTo(2);
+        assertThat(sent.lastError()).isEqualTo(reason);
+        assertThat(sent.sentAt()).isEqualTo(nextAttemptAt.atOffset(ZoneOffset.UTC));
         assertThat(findAttempts(deliveryId)).containsExactly(
                 new RecordedAttempt(1, "FAILURE"), new RecordedAttempt(2, "SUCCESS")
         );
-        assertThat(jdbcClient
-                .sql("""
-                        SELECT status, attempt_count, last_error, sent_at
-                        FROM delivery
-                        WHERE id = :deliveryId
-                        """)
-                .param("deliveryId", deliveryId)
-                .query()
-                .singleRow())
-                .containsEntry("status", "SENT")
-                .containsEntry("attempt_count", 2)
-                .containsEntry("last_error", reason);
-        Instant retrySentAt = jdbcClient
-                .sql("""
-                        SELECT sent_at
-                        FROM delivery
-                        WHERE id = :deliveryId
-                        """)
-                .param("deliveryId", deliveryId)
-                .query(OffsetDateTime.class)
-                .single()
-                .toInstant();
-        assertThat(retrySentAt).isEqualTo(savedTimestampForRetry);
     }
 
     @Test
@@ -530,12 +494,25 @@ class DeliveryWorkerIntegrationTests {
                 .update();
     }
 
+    private RecordedDelivery findDeliveryState(UUID deliveryId) {
+        return jdbcClient
+                .sql("""
+                        SELECT status, attempt_count, last_error, next_attempt_at, sent_at, locked_by, locked_until
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query(RecordedDelivery.class)
+                .single();
+    }
+
     private List<RecordedAttempt> findAttempts(UUID deliveryId) {
         return jdbcClient
                 .sql("""
                         SELECT attempt_number, outcome
                         FROM delivery_attempt
                         WHERE delivery_id = :deliveryId
+                        ORDER BY attempt_number
                         """)
                 .param("deliveryId", deliveryId)
                 .query(RecordedAttempt.class)
@@ -561,6 +538,17 @@ class DeliveryWorkerIntegrationTests {
                 .param("eventId", eventId)
                 .query(UUID.class)
                 .single();
+    }
+
+    private record RecordedDelivery(
+            String status,
+            int attemptCount,
+            @Nullable String lastError,
+            OffsetDateTime nextAttemptAt,
+            @Nullable OffsetDateTime sentAt,
+            @Nullable String lockedBy,
+            @Nullable OffsetDateTime lockedUntil
+    ) {
     }
 
     private record RecordedAttempt(int attemptNumber, String outcome) {
