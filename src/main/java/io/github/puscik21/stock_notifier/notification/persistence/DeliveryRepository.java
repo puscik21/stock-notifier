@@ -64,8 +64,9 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .sql("""
                         SELECT id
                         FROM delivery
-                        WHERE (status = :statusPending AND next_attempt_at <= :now)
-                        OR (status = :statusSending AND locked_until < :now)
+                        WHERE (status = :statusPending AND next_attempt_at <= :now
+                        OR status = :statusSending AND locked_until < :now)
+                        AND expires_at > :now
                         ORDER BY next_attempt_at, id
                         LIMIT :batchSize
                         FOR UPDATE SKIP LOCKED;
@@ -90,6 +91,8 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                             d.id AS delivery_id,
                             d.recipient,
                             d.attempt_count,
+                            d.max_attempts,
+                            d.expires_at,
                             d.locked_by,
                             e.ticker,
                             e.title,
@@ -142,5 +145,53 @@ public class DeliveryRepository { // TODO: refactor: simplify queries
                 .param("deliveryId", deliveryId)
                 .param("lockedBy", lockedBy)
                 .update() == 1;
+    }
+
+    public boolean markDeliveryAfterTerminalFailure(
+                                                    UUID deliveryId, int attemptCount, String lockedBy, String lastError, DeliveryStatus status
+    ) {
+        return jdbcClient
+                .sql("""
+                        UPDATE delivery
+                        SET status = :status, attempt_count = :attemptCount, last_error = :lastError,
+                            locked_by = NULL, locked_until = NULL
+                        WHERE id = :deliveryId AND status = 'SENDING' AND locked_by = :lockedBy
+                        """)
+                .param("status", status.name())
+                .param("lastError", lastError)
+                .param("attemptCount", attemptCount)
+                .param("deliveryId", deliveryId)
+                .param("lockedBy", lockedBy)
+                .update() == 1;
+    }
+
+    public boolean updateDeliveryAfterFailedAttempt(UUID deliveryId, int attemptCount, String lockedBy, String lastError, Instant nextAttemptAt) {
+        return jdbcClient
+                .sql("""
+                        UPDATE delivery
+                        SET status = :status, attempt_count = :attemptCount, last_error = :lastError, next_attempt_at =:nextAttemptAt,
+                            locked_by = NULL, locked_until = NULL
+                        WHERE id = :deliveryId AND status = 'SENDING' AND locked_by = :lockedBy
+                        """)
+                .param("status", DeliveryStatus.PENDING.name())
+                .param("lastError", lastError)
+                .param("nextAttemptAt", nextAttemptAt.atOffset(ZoneOffset.UTC))
+                .param("attemptCount", attemptCount)
+                .param("deliveryId", deliveryId)
+                .param("lockedBy", lockedBy)
+                .update() == 1;
+    }
+
+    public int markExpired() {
+        OffsetDateTime now = Instant.now(clock).atOffset(ZoneOffset.UTC);
+        return jdbcClient
+                .sql("""
+                        UPDATE delivery
+                        SET status = :status, locked_by = NULL, locked_until = NULL
+                        WHERE (status = 'PENDING' OR status = 'SENDING' AND locked_until <= :now) AND expires_at <= :now
+                        """)
+                .param("status", DeliveryStatus.EXPIRED.name())
+                .param("now", now)
+                .update();
     }
 }

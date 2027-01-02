@@ -18,4 +18,5 @@ notification:
   worker:
     enabled: true
     poll-delay: PT5S
+    expire-delay: PT1H
   batch-size: 1

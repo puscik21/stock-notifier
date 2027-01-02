@@ -4,8 +4,12 @@ import io.github.puscik21.stock_notifier.notification.application.DeliveryServic
 import io.github.puscik21.stock_notifier.notification.application.DeliveryWorker;
 import io.github.puscik21.stock_notifier.notification.application.FakeNotificationProvider;
 import io.github.puscik21.stock_notifier.notification.application.NotificationMessage;
+import io.github.puscik21.stock_notifier.notification.domain.ProvisionResult;
 import io.github.puscik21.stock_notifier.notification.persistence.ClaimedDelivery;
+import lombok.Builder;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -32,7 +36,11 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.github.puscik21.stock_notifier.notification.api.NotificationRequestFixtures.aNotificationRequest;
@@ -40,9 +48,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers
 @SpringBootTest(properties = {"notification.recipients[0]=alice@example.test", "notification.batch-size=2"})
@@ -76,6 +90,9 @@ class DeliveryWorkerIntegrationTests {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @MockitoSpyBean(name = "fixedClock") // using spy, so dont need to setup when() and thenReturn() for mock
+    private Clock clock;
+
     @Test
     void sendsPendingDeliveryAndRecordsSuccessfulAttempt() throws Exception {
         // given
@@ -91,16 +108,164 @@ class DeliveryWorkerIntegrationTests {
                 .andExpect(jsonPath("$.notificationStatus").value("COMPLETED"))
                 .andExpect(jsonPath("$.deliveriesStatus.sent").value(1));
         assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+        RecordedDelivery sent = findRecordedDelivery(deliveryId);
+        assertThat(sent.sentAt()).isEqualTo(NOW.atOffset(ZoneOffset.UTC));
+        assertThat(sent.lockedBy()).isNull();
+        assertThat(sent.lockedUntil()).isNull();
+    }
+
+    @Test
+    void recordsPermanentFailureAndSendsRemainingDelivery() throws Exception {
+        // given
+        createNotification();
+        createNotification();
+        String reason = "Invalid recipient";
+        doReturn(new ProvisionResult.HttpFailure(400, reason, null))
+                .doCallRealMethod()
+                .when(provider)
+                .provide(any(NotificationMessage.class));
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        ArgumentCaptor<NotificationMessage> messages = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(provider, times(2)).provide(messages.capture());
+        UUID failedId = messages.getAllValues().getFirst().deliveryId();
+        UUID sentId = messages.getAllValues().getLast().deliveryId();
+        assertThat(sentId).isNotEqualTo(failedId);
+        assertThat(findAttempts(failedId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
+        assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+        RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
+                .status("FAILED")
+                .attemptCount(1)
+                .lastError(reason)
+                .nextAttemptAt(NOW.atOffset(ZoneOffset.UTC))
+                .build();
+        assertThat(findRecordedDelivery(failedId)).isEqualTo(expected);
+        assertThat(findRecordedDelivery(sentId).status()).isEqualTo("SENT");
+    }
+
+    @Test
+    void recordsRetryableFailureAndSendsRemainingDelivery() throws Exception {
+        // given
+        createNotification();
+        createNotification();
+        String reason = "Provider unavailable";
+        doReturn(new ProvisionResult.HttpFailure(500, reason, null))
+                .doCallRealMethod()
+                .when(provider)
+                .provide(any(NotificationMessage.class));
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        ArgumentCaptor<NotificationMessage> messages = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(provider, times(2)).provide(messages.capture());
+        UUID pendingId = messages.getAllValues().getFirst().deliveryId();
+        UUID sentId = messages.getAllValues().getLast().deliveryId();
+        assertThat(sentId).isNotEqualTo(pendingId);
+        assertThat(findAttempts(pendingId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
+        assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
+        RecordedDelivery pending = findRecordedDelivery(pendingId);
+        assertThat(findRecordedDelivery(sentId).status()).isEqualTo("SENT");
+        assertThat(pending.nextAttemptAt().toInstant()).isBetween(NOW.plusSeconds(45), NOW.plusSeconds(75));
+        RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
+                .status("PENDING")
+                .attemptCount(1)
+                .lastError(reason)
+                .nextAttemptAt(pending.nextAttemptAt())
+                .build();
+        assertThat(pending).isEqualTo(expected);
+    }
+
+    @Test
+    void expiresDeliveryAndRecordsFailureWhenRetryAfterReachesExpiry() throws Exception {
+        // given
+        UUID deliveryId = findDeliveryId(createNotification());
+        String reason = "Rate limited";
+        doReturn(new ProvisionResult.HttpFailure(429, reason, NOW.plusSeconds(86_400)))
+                .when(provider)
+                .provide(any(NotificationMessage.class));
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
+                .status("EXPIRED")
+                .attemptCount(1)
+                .lastError(reason)
+                .nextAttemptAt(NOW.atOffset(ZoneOffset.UTC))
+                .build();
+        assertThat(findRecordedDelivery(deliveryId)).isEqualTo(expected);
         assertThat(jdbcClient
                 .sql("""
-                        SELECT sent_at
-                        FROM delivery
-                        WHERE id = :deliveryId AND locked_by IS NULL AND locked_until IS NULL
+                        SELECT attempt_number, outcome, provider_response
+                        FROM delivery_attempt
+                        WHERE delivery_id = :deliveryId
                         """)
                 .param("deliveryId", deliveryId)
-                .query(OffsetDateTime.class)
-                .single()
-                .toInstant()).isEqualTo(NOW);
+                .query()
+                .singleRow())
+                .containsEntry("attempt_number", 1)
+                .containsEntry("outcome", "FAILURE")
+                .containsEntry("provider_response", reason);
+    }
+
+    @Test
+    void recordsRetryableFailureAndRetriesWithBackoff() throws Exception {
+        // given first delivery failed
+        UUID deliveryId = findDeliveryId(createNotification());
+        String reason = "Provider unavailable";
+        doReturn(new ProvisionResult.HttpFailure(500, reason, null))
+                .doCallRealMethod()
+                .when(provider)
+                .provide(any(NotificationMessage.class));
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        RecordedDelivery pending = findRecordedDelivery(deliveryId);
+        assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
+
+        Instant nextAttemptAt = pending.nextAttemptAt().toInstant();
+        assertThat(nextAttemptAt).isAfter(NOW);
+        RecordedDelivery expectedPending = RecordedDelivery.aRecordedDelivery()
+                .status("PENDING")
+                .attemptCount(1)
+                .lastError(reason)
+                .nextAttemptAt(pending.nextAttemptAt())
+                .build();
+        assertThat(pending).isEqualTo(expectedPending);
+        verify(provider, times(1)).provide(any());
+
+        // when & then: the retry is not due yet
+        deliveryWorker.processBatch();
+        verify(provider, times(1)).provide(any());
+
+        // when
+        doReturn(nextAttemptAt).when(clock).instant();
+        deliveryWorker.processBatch();
+
+        // then
+        verify(provider, times(2)).provide(any());
+        OffsetDateTime retryAt = nextAttemptAt.atOffset(ZoneOffset.UTC);
+        RecordedDelivery expected = RecordedDelivery.aRecordedDelivery()
+                .status("SENT")
+                .attemptCount(2)
+                .lastError(reason)
+                .nextAttemptAt(retryAt)
+                .sentAt(retryAt)
+                .lockedBy(null)
+                .lockedUntil(null)
+                .build();
+        assertThat(findRecordedDelivery(deliveryId)).isEqualTo(expected);
+        assertThat(findAttempts(deliveryId)).containsExactly(
+                new RecordedAttempt(1, "FAILURE"), new RecordedAttempt(2, "SUCCESS")
+        );
     }
 
     @Test
@@ -155,7 +320,7 @@ class DeliveryWorkerIntegrationTests {
     }
 
     @Test
-    void completesExpiredDeliveryAfterProviderAlreadyAcceptedIt() throws Exception {
+    void completesExpiredLeaseAfterProviderAlreadyAcceptedIt() throws Exception {
         // given
         String location = createNotification();
         UUID deliveryId = findDeliveryId(location);
@@ -237,12 +402,65 @@ class DeliveryWorkerIntegrationTests {
                 .andExpect(jsonPath("$.notificationStatus").value("COMPLETED"));
     }
 
+    @Test
+    void markExpiredForExpireDelivery() throws Exception {
+        // given
+        String location = createNotification();
+        UUID deliveryId = findDeliveryId(location);
+        expireDelivery(deliveryId);
+
+        // when
+        deliveryWorker.markExpiredDeliveries();
+
+        // then
+        assertThat(findRecordedDelivery(deliveryId).status()).isEqualTo("EXPIRED");
+        assertThat(findAttempts(deliveryId)).isEmpty();
+        mockMvc.perform(get(location))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notificationStatus").value("FAILED"));
+        verifyNoInteractions(provider);
+    }
+
+    @Test
+    void skipsProviderForExpireDelivery() throws Exception {
+        // given
+        String location = createNotification();
+        UUID deliveryId = findDeliveryId(location);
+        expireDelivery(deliveryId);
+
+        // when
+        deliveryWorker.processBatch();
+
+        // then
+        verifyNoInteractions(provider);
+    }
+
     private void expireLease(UUID deliveryId) {
         jdbcClient
-                .sql("UPDATE delivery SET locked_until = :expiredAt WHERE id = :deliveryId")
+                .sql("UPDATE delivery SET locked_until = :expiredLeaseAt WHERE id = :deliveryId")
+                .param("expiredLeaseAt", NOW.minusSeconds(1).atOffset(ZoneOffset.UTC))
+                .param("deliveryId", deliveryId)
+                .update();
+    }
+
+    private void expireDelivery(UUID deliveryId) {
+        jdbcClient
+                .sql("UPDATE delivery SET expires_at = :expiredAt WHERE id = :deliveryId")
                 .param("expiredAt", NOW.minusSeconds(1).atOffset(ZoneOffset.UTC))
                 .param("deliveryId", deliveryId)
                 .update();
+    }
+
+    private RecordedDelivery findRecordedDelivery(UUID deliveryId) {
+        return jdbcClient
+                .sql("""
+                        SELECT status, attempt_count, last_error, next_attempt_at, sent_at, locked_by, locked_until
+                        FROM delivery
+                        WHERE id = :deliveryId
+                        """)
+                .param("deliveryId", deliveryId)
+                .query(RecordedDelivery.class)
+                .single();
     }
 
     private List<RecordedAttempt> findAttempts(UUID deliveryId) {
@@ -251,6 +469,7 @@ class DeliveryWorkerIntegrationTests {
                         SELECT attempt_number, outcome
                         FROM delivery_attempt
                         WHERE delivery_id = :deliveryId
+                        ORDER BY attempt_number
                         """)
                 .param("deliveryId", deliveryId)
                 .query(RecordedAttempt.class)
@@ -276,6 +495,18 @@ class DeliveryWorkerIntegrationTests {
                 .param("eventId", eventId)
                 .query(UUID.class)
                 .single();
+    }
+
+    @Builder(builderMethodName = "aRecordedDelivery")
+    private record RecordedDelivery(
+            String status,
+            int attemptCount,
+            @Nullable String lastError,
+            OffsetDateTime nextAttemptAt,
+            @Nullable OffsetDateTime sentAt,
+            @Nullable String lockedBy,
+            @Nullable OffsetDateTime lockedUntil
+    ) {
     }
 
     private record RecordedAttempt(int attemptNumber, String outcome) {

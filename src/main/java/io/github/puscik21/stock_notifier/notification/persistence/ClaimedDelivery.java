@@ -7,6 +7,8 @@ public record ClaimedDelivery(
         UUID deliveryId,
         String recipient,
         int attemptCount,
+        int maxAttempts,
+        Instant expiresAt,
         String lockedBy,
         String ticker,
         String title,
