@@ -107,16 +107,10 @@ class DeliveryWorkerIntegrationTests {
                 .andExpect(jsonPath("$.notificationStatus").value("COMPLETED"))
                 .andExpect(jsonPath("$.deliveriesStatus.sent").value(1));
         assertThat(findAttempts(deliveryId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
-        assertThat(jdbcClient
-                .sql("""
-                        SELECT sent_at
-                        FROM delivery
-                        WHERE id = :deliveryId AND locked_by IS NULL AND locked_until IS NULL
-                        """)
-                .param("deliveryId", deliveryId)
-                .query(OffsetDateTime.class)
-                .single()
-                .toInstant()).isEqualTo(NOW);
+        RecordedDelivery sent = findDeliveryState(deliveryId);
+        assertThat(sent.sentAt()).isEqualTo(NOW.atOffset(ZoneOffset.UTC));
+        assertThat(sent.lockedBy()).isNull();
+        assertThat(sent.lockedUntil()).isNull();
     }
 
     @Test
@@ -141,26 +135,14 @@ class DeliveryWorkerIntegrationTests {
         assertThat(sentId).isNotEqualTo(failedId);
         assertThat(findAttempts(failedId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
         assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
-        assertThat(jdbcClient
-                .sql("""
-                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until
-                        FROM delivery
-                        WHERE id = :deliveryId
-                        """)
-                .param("deliveryId", failedId)
-                .query()
-                .singleRow())
-                .containsEntry("status", "FAILED")
-                .containsEntry("attempt_count", 1)
-                .containsEntry("last_error", reason)
-                .containsEntry("sent_at", null)
-                .containsEntry("locked_by", null)
-                .containsEntry("locked_until", null);
-        assertThat(jdbcClient
-                .sql("SELECT status FROM delivery WHERE id = :deliveryId")
-                .param("deliveryId", sentId)
-                .query(String.class)
-                .single()).isEqualTo("SENT");
+        RecordedDelivery failed = findDeliveryState(failedId);
+        assertThat(failed.status()).isEqualTo("FAILED");
+        assertThat(failed.attemptCount()).isEqualTo(1);
+        assertThat(failed.lastError()).isEqualTo(reason);
+        assertThat(failed.sentAt()).isNull();
+        assertThat(failed.lockedBy()).isNull();
+        assertThat(failed.lockedUntil()).isNull();
+        assertThat(findDeliveryState(sentId).status()).isEqualTo("SENT");
     }
 
     @Test
@@ -185,37 +167,15 @@ class DeliveryWorkerIntegrationTests {
         assertThat(sentId).isNotEqualTo(pendingId);
         assertThat(findAttempts(pendingId)).containsExactly(new RecordedAttempt(1, "FAILURE"));
         assertThat(findAttempts(sentId)).containsExactly(new RecordedAttempt(1, "SUCCESS"));
-        assertThat(jdbcClient
-                .sql("""
-                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until
-                        FROM delivery
-                        WHERE id = :deliveryId
-                        """)
-                .param("deliveryId", pendingId)
-                .query()
-                .singleRow())
-                .containsEntry("status", "PENDING")
-                .containsEntry("attempt_count", 1)
-                .containsEntry("last_error", reason)
-                .containsEntry("sent_at", null)
-                .containsEntry("locked_by", null)
-                .containsEntry("locked_until", null);
-        assertThat(jdbcClient
-                .sql("SELECT status FROM delivery WHERE id = :deliveryId")
-                .param("deliveryId", sentId)
-                .query(String.class)
-                .single()).isEqualTo("SENT");
-        Instant savedTimestampForRetry = jdbcClient
-                .sql("""
-                        SELECT next_attempt_at
-                        FROM delivery
-                        WHERE id = :deliveryId
-                        """)
-                .param("deliveryId", pendingId)
-                .query(OffsetDateTime.class)
-                .single()
-                .toInstant();
-        assertThat(savedTimestampForRetry).isBetween(NOW.plusSeconds(45), NOW.plusSeconds(75));
+        RecordedDelivery pending = findDeliveryState(pendingId);
+        assertThat(pending.status()).isEqualTo("PENDING");
+        assertThat(pending.attemptCount()).isEqualTo(1);
+        assertThat(pending.lastError()).isEqualTo(reason);
+        assertThat(pending.sentAt()).isNull();
+        assertThat(pending.lockedBy()).isNull();
+        assertThat(pending.lockedUntil()).isNull();
+        assertThat(findDeliveryState(sentId).status()).isEqualTo("SENT");
+        assertThat(pending.nextAttemptAt().toInstant()).isBetween(NOW.plusSeconds(45), NOW.plusSeconds(75));
     }
 
     @Test
@@ -231,21 +191,13 @@ class DeliveryWorkerIntegrationTests {
         deliveryWorker.processBatch();
 
         // then
-        assertThat(jdbcClient
-                .sql("""
-                        SELECT status, attempt_count, last_error, sent_at, locked_by, locked_until
-                        FROM delivery
-                        WHERE id = :deliveryId
-                        """)
-                .param("deliveryId", deliveryId)
-                .query()
-                .singleRow())
-                .containsEntry("status", "EXPIRED")
-                .containsEntry("attempt_count", 1)
-                .containsEntry("last_error", reason)
-                .containsEntry("sent_at", null)
-                .containsEntry("locked_by", null)
-                .containsEntry("locked_until", null);
+        RecordedDelivery expired = findDeliveryState(deliveryId);
+        assertThat(expired.status()).isEqualTo("EXPIRED");
+        assertThat(expired.attemptCount()).isEqualTo(1);
+        assertThat(expired.lastError()).isEqualTo(reason);
+        assertThat(expired.sentAt()).isNull();
+        assertThat(expired.lockedBy()).isNull();
+        assertThat(expired.lockedUntil()).isNull();
         assertThat(jdbcClient
                 .sql("""
                         SELECT attempt_number, outcome, provider_response
@@ -451,12 +403,7 @@ class DeliveryWorkerIntegrationTests {
         deliveryWorker.markExpiredDeliveries();
 
         // then
-        assertThat(jdbcClient
-                .sql("SELECT id FROM delivery WHERE id = :deliveryId AND status = 'EXPIRED'")
-                .param("deliveryId", deliveryId)
-                .query(UUID.class)
-                .optional()
-        ).isPresent();
+        assertThat(findDeliveryState(deliveryId).status()).isEqualTo("EXPIRED");
         assertThat(findAttempts(deliveryId)).isEmpty();
         mockMvc.perform(get(location))
                 .andExpect(status().isOk())
